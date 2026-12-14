@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useBaseDatosStore } from '@/core/db/store'
+import { useNotificacion } from '@/core/composables/useNotificacion'
+import { formatearPesos } from '@/core/utils/dinero'
+import { useEmpresaStore } from '@/modules/parametros/store'
+import { listarParametros } from '@/modules/parametros/repository'
+import type { ParametrosAnio } from '@/modules/parametros/schema'
+
+const baseDatos = useBaseDatosStore()
+const empresaStore = useEmpresaStore()
+const { notificar } = useNotificacion()
+
+const parametros = ref<ParametrosAnio[]>([])
+const descargando = ref(false)
+const anioActual = new Date().getFullYear()
+const parametroActual = computed(() => parametros.value.find((p) => p.anio === anioActual))
+
+onMounted(async () => {
+  await empresaStore.cargar()
+  parametros.value = await listarParametros()
+})
+
+async function descargar() {
+  descargando.value = true
+  try {
+    await baseDatos.descargarCopia()
+  } catch (e) {
+    notificar(`No se pudo descargar la copia: ${e instanceof Error ? e.message : e}`, 'error')
+  } finally {
+    descargando.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="d-flex flex-column ga-4">
+    <div>
+      <div class="text-headline-small font-weight-bold">
+        {{ empresaStore.empresa ? empresaStore.empresa.nombre : 'Bienvenido' }}
+      </div>
+      <div class="text-medium-emphasis">Gestión de empleados y nómina</div>
+    </div>
+
+    <v-alert
+      v-if="empresaStore.cargada && !empresaStore.empresa"
+      type="info"
+      variant="tonal"
+      title="Configura tu empresa"
+      text="Registra los datos del empleador para empezar."
+    >
+      <template #append>
+        <v-btn color="primary" variant="flat" to="/parametros/empresa">Configurar</v-btn>
+      </template>
+    </v-alert>
+
+    <v-alert
+      v-if="!baseDatos.persistente"
+      type="warning"
+      variant="tonal"
+      title="Los datos no se están guardando"
+    >
+      Este navegador no permite el almacenamiento local, así que la base solo vive en memoria y se pierde al cerrar.
+      Usa Chrome, Edge o Safari actualizados y fuera del modo incógnito.
+      <div v-if="baseDatos.motivoNoPersistente" class="text-body-small mt-1">Detalle: {{ baseDatos.motivoNoPersistente }}</div>
+    </v-alert>
+
+    <v-row density="compact">
+      <v-col cols="12" md="6">
+        <v-card height="100%">
+          <v-card-item prepend-icon="mdi-calendar-month-outline" title="Parámetros del año" :subtitle="String(anioActual)" />
+          <v-card-text v-if="parametroActual">
+            <div class="d-flex justify-space-between py-1">
+              <span class="text-medium-emphasis">Salario mínimo</span>
+              <strong>{{ formatearPesos(parametroActual.smmlv) }}</strong>
+            </div>
+            <div class="d-flex justify-space-between py-1">
+              <span class="text-medium-emphasis">Auxilio de transporte</span>
+              <strong>{{ formatearPesos(parametroActual.auxilioTransporte) }}</strong>
+            </div>
+          </v-card-text>
+          <v-card-text v-else class="text-medium-emphasis">
+            No hay parámetros para {{ anioActual }}. Regístralos antes de liquidar nómina de este año.
+          </v-card-text>
+          <v-card-actions>
+            <v-btn color="primary" :to="parametroActual ? `/parametros/anios/${anioActual}` : '/parametros/anios/nuevo'">
+              {{ parametroActual ? 'Ver' : 'Registrar' }}
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-col>
+
+      <v-col cols="12" md="6">
+        <v-card height="100%">
+          <v-card-item prepend-icon="mdi-database-outline" title="Base de datos" :subtitle="`SQLite ${baseDatos.versionSqlite}`" />
+          <v-card-text>
+            <div class="d-flex justify-space-between align-center py-1">
+              <span class="text-medium-emphasis">Almacenamiento</span>
+              <v-chip :color="baseDatos.persistente ? 'success' : 'warning'" size="small" variant="tonal">
+                {{ baseDatos.persistente ? 'En este dispositivo' : 'Solo en memoria' }}
+              </v-chip>
+            </div>
+            <div class="d-flex justify-space-between align-center py-1">
+              <span class="text-medium-emphasis">Protegido contra borrado</span>
+              <v-chip :color="baseDatos.almacenamientoProtegido ? 'success' : 'warning'" size="small" variant="tonal">
+                {{ baseDatos.almacenamientoProtegido ? 'Sí' : 'No' }}
+              </v-chip>
+            </div>
+            <div class="d-flex justify-space-between align-center py-1">
+              <span class="text-medium-emphasis">Versión del esquema</span>
+              <span class="text-body-small">{{ baseDatos.versionEsquema }}</span>
+            </div>
+            <div class="text-body-small text-medium-emphasis mt-2">
+              Mientras llega la sincronización con Google Drive, descarga una copia de vez en cuando.
+            </div>
+          </v-card-text>
+          <v-card-actions>
+            <v-btn color="primary" prepend-icon="mdi-download" :loading="descargando" @click="descargar">
+              Descargar copia
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-col>
+    </v-row>
+  </div>
+</template>

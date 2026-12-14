@@ -1,0 +1,14 @@
+Gestion de una microempresa
+- Empleados contratados por períodos, algunos pueden estar fin fecha de terminación, también pueden reingresar.
+- Los sueldos iniciales pueden variar a partir de algún mes.
+- Se deben pagar el sueldo y demás requisitos de la ley colombiana.
+- Algunos no se les paga salud por estár en régimen subsidiado.
+- Se pueden hacer liquidaciones parciales de todo lo que se debe pagar a un empleado durante un periodo de tiempo (que el usuario pueda excluir algunos conceptos, salario, seguridad social).
+- Una vez se liquida oficialmente un año, este se guardará en la base de datos. se podrá volver a liquidar pero se creará una nueva versión.
+- Usar una base de datos sqllite.
+- La base de datos se podrá sincronizar por Google Drive
+- Los usuarios podrán cargar la base de datos a partir de una compartida.
+- El uso principal va a ser en el movil pero se podrá usar en computadoras.
+- Los módulos que se deben tener en carpetas separadas (como empleados, contratación empleado, nómina, facturas, etc).
+- Existirán varios usuarios pero Inicialmente sólo habrá un perfil administrador pero en un futuro podrá haber vistas parciales de los módulos para otros usuarios. 
+- Por ahora no cifrar la DB.

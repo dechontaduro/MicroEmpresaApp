@@ -1,0 +1,91 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { useDisplay, useTheme } from 'vuetify'
+import { menuPrincipal } from '@/core/router/menu'
+import { TEMA_GUARDADO } from '@/core/plugins/vuetify'
+import { useNotificacion } from '@/core/composables/useNotificacion'
+
+const route = useRoute()
+const { mobile } = useDisplay()
+const tema = useTheme()
+const { estado: notificacion } = useNotificacion()
+const menuAbierto = ref(true)
+
+const titulo = computed(() => route.meta.titulo ?? 'MicroEmpresa')
+const esOscuro = computed(() => tema.global.current.value.dark)
+
+/** Ruta del menú activa: la opción cuyo prefijo coincide con la ruta actual. */
+const rutaMenuActiva = computed(() => {
+  const coincidencias = menuPrincipal.filter((o) =>
+    o.ruta === '/' ? route.path === '/' : route.path.startsWith(o.ruta),
+  )
+  return coincidencias.at(-1)?.ruta ?? '/'
+})
+
+function cambiarTema() {
+  const nuevo = esOscuro.value ? 'claro' : 'oscuro'
+  tema.change(nuevo)
+  localStorage.setItem(TEMA_GUARDADO, nuevo)
+}
+</script>
+
+<template>
+  <v-navigation-drawer v-if="!mobile" v-model="menuAbierto" :rail="false" width="240">
+    <div class="d-flex align-center ga-3 pa-4">
+      <v-img src="/logo.svg" width="36" height="36" max-width="36" />
+      <span class="text-title-large font-weight-bold">MicroEmpresa</span>
+    </div>
+    <v-divider />
+    <v-list nav density="comfortable" color="primary">
+      <v-list-item
+        v-for="opcion in menuPrincipal"
+        :key="opcion.ruta"
+        :to="opcion.ruta"
+        :prepend-icon="opcion.icono"
+        :title="opcion.titulo"
+        :active="rutaMenuActiva === opcion.ruta"
+        rounded="lg"
+      />
+    </v-list>
+  </v-navigation-drawer>
+
+  <v-app-bar color="primary" flat density="comfortable">
+    <template #prepend>
+      <v-app-bar-nav-icon v-if="!mobile" @click="menuAbierto = !menuAbierto" />
+      <v-btn v-else-if="route.path !== '/'" icon="mdi-arrow-left" @click="$router.back()" />
+    </template>
+    <v-app-bar-title>{{ titulo }}</v-app-bar-title>
+    <template #append>
+      <v-btn
+        :icon="esOscuro ? 'mdi-weather-sunny' : 'mdi-weather-night'"
+        :title="esOscuro ? 'Tema claro' : 'Tema oscuro'"
+        @click="cambiarTema"
+      />
+    </template>
+  </v-app-bar>
+
+  <v-main>
+    <v-container class="contenido py-4 py-md-6">
+      <!-- La clave obliga a recrear la página al cambiar de ruta (p. ej. de "nuevo" a editar). -->
+      <router-view :key="route.path" />
+    </v-container>
+  </v-main>
+
+  <v-bottom-navigation v-if="mobile" grow color="primary" :model-value="rutaMenuActiva" mandatory>
+    <v-btn v-for="opcion in menuPrincipal" :key="opcion.ruta" :value="opcion.ruta" :to="opcion.ruta">
+      <v-icon>{{ opcion.icono }}</v-icon>
+      <span>{{ opcion.titulo }}</span>
+    </v-btn>
+  </v-bottom-navigation>
+
+  <v-snackbar v-model="notificacion.visible" :color="notificacion.color" timeout="3500" location="bottom">
+    {{ notificacion.texto }}
+  </v-snackbar>
+</template>
+
+<style scoped>
+.contenido {
+  max-width: 1100px;
+}
+</style>
