@@ -14,6 +14,7 @@ export const menuPrincipal: OpcionMenu[] = [
   { titulo: 'Empleados', icono: 'mdi-account-group-outline', ruta: '/empleados', modulo: 'empleados', barraInferior: true },
   { titulo: 'Novedades', icono: 'mdi-calendar-alert-outline', ruta: '/novedades', modulo: 'novedades', barraInferior: true },
   { titulo: 'Nómina', icono: 'mdi-cash-multiple', ruta: '/nomina', modulo: 'nomina', barraInferior: true },
+  { titulo: 'Liquidaciones', icono: 'mdi-calculator-variant-outline', ruta: '/liquidaciones', modulo: 'liquidaciones' },
   { titulo: 'Usuarios', icono: 'mdi-account-multiple-outline', ruta: '/usuarios', modulo: 'usuarios' },
   { titulo: 'Parámetros', icono: 'mdi-cog-outline', ruta: '/parametros', modulo: 'parametros' },
 ]

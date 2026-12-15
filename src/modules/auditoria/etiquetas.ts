@@ -23,6 +23,10 @@ const ACCIONES: Record<string, string> = {
   generar: 'Generó',
   cerrar: 'Cerró',
   reabrir: 'Reabrió',
+  simular: 'Guardó una simulación de',
+  oficializar: 'Liquidó oficialmente',
+  registrar_pago: 'Registró un pago de prestaciones del',
+  eliminar_pago: 'Borró un pago de prestaciones del',
 }
 
 const ENTIDADES: Record<string, string> = {
@@ -33,6 +37,7 @@ const ENTIDADES: Record<string, string> = {
   contrato: 'contrato',
   novedad: 'novedad',
   nomina: 'nómina',
+  liquidacion: 'liquidación',
 }
 
 export function etiquetaModulo(modulo: string): string {
@@ -45,5 +50,5 @@ export function describirEvento(e: { accion: string; entidad: string | null; ent
   // "Cambió su contraseña" ya dice sobre quién fue la acción.
   if (!e.entidad || e.accion === 'cambiar_clave') return accion
   const entidad = ENTIDADES[e.entidad] ?? e.entidad
-  return `${accion} ${entidad}${e.entidadId ? ` ${['usuario', 'empleado', 'contrato', 'novedad'].includes(e.entidad) ? '#' : ''}${e.entidadId}` : ''}`
+  return `${accion} ${entidad}${e.entidadId ? ` ${['usuario', 'empleado', 'contrato', 'novedad', 'liquidacion'].includes(e.entidad) ? '#' : ''}${e.entidadId}` : ''}`
 }

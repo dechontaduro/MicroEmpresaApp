@@ -32,7 +32,7 @@ async function guardar() {
   guardando.value = true
   try {
     await registrarRetiro(props.contrato.id, { fecha: fecha.value, motivo: motivo.value })
-    notificar('Retiro registrado')
+    notificar('Retiro registrado. Ya puedes hacer la liquidación final.')
     abierto.value = false
     emit('guardado')
   } catch (e) {

@@ -98,7 +98,7 @@ function cambiarTema() {
   <v-main>
     <v-container class="contenido py-4 py-md-6">
       <!-- La clave obliga a recrear la página al cambiar de ruta (p. ej. de "nuevo" a editar). -->
-      <router-view :key="route.path" />
+      <router-view :key="route.fullPath" />
     </v-container>
   </v-main>
 

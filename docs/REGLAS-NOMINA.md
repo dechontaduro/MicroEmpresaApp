@@ -46,12 +46,37 @@ Este documento resume cómo calcula, para que el contador lo revise. Las decisio
 
 ## Provisiones (informativas)
 
-Las provisiones son informativas. La liquidación oficial se hace en la Fase 5.
+Las provisiones son informativas. Lo que se paga sale de las liquidaciones (sección siguiente).
 
 - **Base:** el salario de los días pagados, sin licencias no remuneradas, más el auxilio pagado.
 - **Cesantías** y **prima:** base / 12.
 - **Intereses:** 12 % de las cesantías del mes.
 - **Vacaciones:** salario / 24, sin auxilio.
+
+## Liquidaciones
+
+Un solo cálculo (`src/core/nomina-engine/liquidar.ts`) sirve para la liquidación anual, la parcial (simulación) y la final por retiro. Cambian el rango de fechas y los conceptos incluidos. Las pruebas están en `tests/nomina-engine/liquidacion.test.ts`.
+
+| Concepto | Cálculo | Período |
+|---|---|---|
+| Cesantías | (salario + auxilio) × días / 360 | Por año calendario |
+| Intereses de cesantías | cesantías del año × días × 12 % / 360 | Por año calendario |
+| Prima de servicios | (salario + auxilio) × días / 360 | Por semestre (1 ene–30 jun, 1 jul–31 dic) |
+| Vacaciones | salario / 30 × (días × 15 / 360 − días disfrutados − días ya pagados) | Todo el rango |
+| Salario pendiente | La nómina del mes, recortada a los días que faltan por pagar, con su auxilio y su seguridad social | Desde el día siguiente al último mes con nómina cerrada |
+
+- **Días:** año comercial de 360 días, sin los días de licencia no remunerada. Las incapacidades y las vacaciones sí cuentan.
+- **Base salarial:**
+  - Si el salario cambió en los últimos 3 meses del período, se usa el promedio de lo devengado en el período. Si no, el salario vigente al final.
+  - Jornada por días: el promedio de lo devengado, con los días trabajados que quedaron en las nóminas. Si falta un mes, la app lo pide.
+- **Auxilio de transporte:** entra en la base de cesantías y prima si el salario al final del período es de hasta 2 mínimos. Se usa el auxilio del año del período. En la jornada por días se usa el auxilio pagado (proporcional a los días trabajados).
+- **Vacaciones:** se pagan con el salario vigente, sin auxilio (en la jornada por días, con el promedio). Los días disfrutados se cuentan en días hábiles, de lunes a sábado.
+- **Lo ya pagado:** a cada prestación se le resta lo pagado en el mismo período, ya sea registrado a mano o por una liquidación oficial anterior. Si lo pagado supera lo causado, el valor queda en cero y se muestra un aviso.
+  - Los intereses se calculan sobre todas las cesantías del año, aunque se hayan pagado o consignado.
+- **Versiones:** por contrato y año (el de la fecha final) solo hay una liquidación oficial vigente, sea anual, parcial o final.
+  - Volver a liquidar crea la versión siguiente, deja la anterior como "reemplazada" y cambia los pagos que esa versión había registrado por los nuevos.
+  - Las simulaciones no registran pagos y se pueden borrar.
+- **Redondeo:** cada línea al peso más cercano. Los días de vacaciones se muestran con 2 decimales, pero el valor se calcula con los días exactos.
 
 ## ⚖️ Para validar con el contador
 
@@ -65,3 +90,6 @@ Las provisiones son informativas. La liquidación oficial se hace en la Fase 5.
 4. **Medio tiempo con cotización mensual.** El IBC sube a 1 mínimo completo, aunque el salario sea medio mínimo. Es la regla general; para cotizar menos se debe elegir "por semanas".
 5. **Jornada por días con cambio de salario en el mes.** Los días se pagan con el valor vigente al final del mes, y se muestra un aviso.
 6. **Auxilio de transporte en tiempo parcial.** Se paga proporcional a los días trabajados, no a las horas.
+7. **Base de prestaciones con salario variable.** Se usa el promedio si el salario cambió en los últimos 3 meses del período (art. 253 C.S.T.). Para la prima se aplica el mismo criterio por semestre.
+8. **Vacaciones disfrutadas.** Se descuentan en días hábiles de lunes a sábado, sin festivos. Si la empresa no trabaja los sábados o se quieren descontar los festivos, hay que ajustarlo.
+9. **Auxilio de transporte en la base.** En tiempo completo se suma el auxilio mensual completo aunque haya incapacidades en el período.

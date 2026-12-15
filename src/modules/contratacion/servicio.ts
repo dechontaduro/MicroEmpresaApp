@@ -1,4 +1,5 @@
 import { enTransaccion } from '@/core/db/transaccion'
+import { contarLiquidacionesDeContrato, contarPagosDeContrato } from '@/modules/liquidaciones/repository'
 import { ErrorNegocio, exigirSinErrores } from '@/core/utils/errores'
 import { formatearFecha, partesFecha } from '@/core/utils/fechas'
 import { registrarAuditoria } from '@/modules/auditoria/repository'
@@ -284,6 +285,8 @@ export async function anularRetiro(contratoId: number) {
 export async function eliminarContrato(contratoId: number) {
   const contrato = await contratoExistente(contratoId)
   await exigirMesesAbiertos(contratoId, '1900-01-01', null)
+  if ((await contarLiquidacionesDeContrato(contratoId)) || (await contarPagosDeContrato(contratoId)))
+    throw new ErrorNegocio('El contrato tiene liquidaciones o pagos de prestaciones registrados: no se puede eliminar.')
   await enTransaccion(async () => {
     await borrarContrato(contratoId)
     await registrarAuditoria({

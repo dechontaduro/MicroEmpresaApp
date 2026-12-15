@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useAuthStore } from '@/modules/auth/store'
 import { useNotificacion } from '@/core/composables/useNotificacion'
 import { formatearPesos } from '@/core/utils/dinero'
 import { mensajeError } from '@/core/utils/errores'
@@ -19,6 +20,7 @@ import RetiroDialog from './RetiroDialog.vue'
 
 const props = defineProps<{ contrato: ContratoConSalarios; nombre: string; puedeEditar: boolean; numero: number }>()
 const emit = defineEmits<{ cambio: [] }>()
+const puedeLiquidar = useAuthStore().puede('liquidaciones', 'editar')
 const { notificar } = useNotificacion()
 
 const dialogoSalario = ref(false)
@@ -164,9 +166,20 @@ async function ejecutarConfirmacion() {
       </v-list>
     </v-card-text>
 
-    <v-card-actions v-if="puedeEditar && !c.fechaRetiro" class="px-4 pb-4 flex-wrap ga-2">
-      <v-btn variant="tonal" color="primary" prepend-icon="mdi-cash-plus" @click="dialogoSalario = true">Ajustar salario</v-btn>
-      <v-btn variant="tonal" color="error" prepend-icon="mdi-account-arrow-right-outline" @click="dialogoRetiro = true">Registrar retiro</v-btn>
+    <v-card-actions v-if="(puedeEditar && !c.fechaRetiro) || puedeLiquidar" class="px-4 pb-4 flex-wrap ga-2">
+      <template v-if="puedeEditar && !c.fechaRetiro">
+        <v-btn variant="tonal" color="primary" prepend-icon="mdi-cash-plus" @click="dialogoSalario = true">Ajustar salario</v-btn>
+        <v-btn variant="tonal" color="error" prepend-icon="mdi-account-arrow-right-outline" @click="dialogoRetiro = true">Registrar retiro</v-btn>
+      </template>
+      <v-btn
+        v-if="puedeLiquidar"
+        :variant="c.fechaRetiro ? 'flat' : 'tonal'"
+        :color="c.fechaRetiro ? 'primary' : undefined"
+        prepend-icon="mdi-calculator-variant-outline"
+        :to="`/liquidaciones/nueva?contrato=${c.id}&tipo=${c.fechaRetiro ? 'final_retiro' : 'parcial'}`"
+      >
+        {{ c.fechaRetiro ? 'Liquidación final' : 'Liquidar' }}
+      </v-btn>
     </v-card-actions>
 
     <AjusteSalarioDialog v-model="dialogoSalario" :contrato="c" @guardado="emit('cambio')" />

@@ -36,6 +36,13 @@
       "when": 1797306387478,
       "tag": "0004_novedades_y_nomina",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797307486837,
+      "tag": "0005_liquidaciones",
+      "breakpoints": true
     }
   ]
 }

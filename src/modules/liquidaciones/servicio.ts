@@ -1,0 +1,262 @@
+import {
+  calcularLiquidacion,
+  CONCEPTOS_PAGO,
+  ErrorNomina,
+  GRUPOS_LIQUIDACION,
+  type ConceptoPago,
+  type GrupoLiquidacion,
+  type NovedadNomina,
+  type ParametrosNomina,
+  type ResultadoLiquidacion,
+} from '@/core/nomina-engine'
+import { enTransaccion } from '@/core/db/transaccion'
+import { ErrorNegocio, exigirSinErrores } from '@/core/utils/errores'
+import { hoyIso, partesFecha, sumarDias } from '@/core/utils/fechas'
+import { registrarAuditoria } from '@/modules/auditoria/repository'
+import { obtenerContrato } from '@/modules/contratacion/repository'
+import type { ContratoConSalarios } from '@/modules/contratacion/reglas'
+import { obtenerEmpleado } from '@/modules/empleados/repository'
+import { novedadesDeContrato } from '@/modules/novedades/repository'
+import { obtenerParametros } from '@/modules/parametros/repository'
+import {
+  borrarLiquidacion,
+  borrarPago,
+  borrarPagosDeLiquidacion,
+  diasLaboradosEnNominas,
+  insertarLiquidacion,
+  insertarPago,
+  liquidacionesDeContrato,
+  marcarReemplazada,
+  obtenerLiquidacion,
+  obtenerPago,
+  oficialDelAnio,
+  pagosParaDescontar,
+  ultimaVersion,
+  ultimoMesPagado,
+} from './repository'
+import type { Liquidacion, TipoLiquidacion } from './schema'
+
+export const PRESTACIONES: GrupoLiquidacion[] = ['cesantias', 'intereses_cesantias', 'prima', 'vacaciones']
+
+/** Conceptos que se marcan por defecto en cada tipo. */
+export const INCLUIR_POR_TIPO: Record<TipoLiquidacion, GrupoLiquidacion[]> = {
+  anual: PRESTACIONES,
+  parcial: PRESTACIONES,
+  final_retiro: [...GRUPOS_LIQUIDACION],
+}
+
+export interface SolicitudLiquidacion {
+  contratoId: number
+  tipo: TipoLiquidacion
+  desde: string
+  hasta: string
+  incluir: GrupoLiquidacion[]
+  /** Desde cuándo se debe el salario. Sin ella, el día siguiente al último mes con nómina cerrada. */
+  salarioDesde?: string | null
+}
+
+export interface Simulacion {
+  resultado: ResultadoLiquidacion
+  salarioDesde: string | null
+  /** La oficial que se reemplazaría al guardar como oficial. */
+  reemplaza: Liquidacion | null
+}
+
+const FECHA = /^\d{4}-\d{2}-\d{2}$/
+
+async function contratoExistente(id: number): Promise<ContratoConSalarios> {
+  const c = await obtenerContrato(id)
+  if (!c) throw new ErrorNegocio('El contrato no existe.')
+  return c
+}
+
+const diaSiguienteAlMes = (mes: string) => {
+  const [a, m] = mes.split('-').map(Number) as [number, number]
+  return m === 12 ? `${a + 1}-01-01` : `${a}-${String(m + 1).padStart(2, '0')}-01`
+}
+
+/** Fecha desde la que se debe el salario: el día siguiente al último mes con nómina cerrada. */
+export async function salarioDesdeSugerido(contratoId: number, desde: string): Promise<string> {
+  const ultimo = await ultimoMesPagado(contratoId)
+  const siguiente = ultimo ? diaSiguienteAlMes(ultimo) : desde
+  return siguiente > desde ? siguiente : desde
+}
+
+/** Rango que se propone según el tipo de liquidación. */
+export async function rangoSugerido(contratoId: number, tipo: TipoLiquidacion, anio = Number(hoyIso().slice(0, 4))): Promise<{ desde: string; hasta: string }> {
+  const c = await contratoExistente(contratoId)
+  const oficiales = (await liquidacionesDeContrato(contratoId)).filter((l) => l.estado === 'oficial')
+  const despuesDeLaUltima = oficiales.length ? sumarDias(oficiales.map((l) => l.hasta).sort().at(-1)!, 1) : c.fechaIngreso
+  const mayor = (...f: string[]) => f.sort().at(-1)!
+  const menor = (...f: string[]) => f.sort()[0]!
+  const retiro = c.fechaRetiro ?? '9999-12-31'
+
+  if (tipo === 'anual') return { desde: mayor(`${anio}-01-01`, c.fechaIngreso), hasta: menor(`${anio}-12-31`, retiro) }
+  if (tipo === 'final_retiro') {
+    if (!c.fechaRetiro) throw new ErrorNegocio('Registra primero el retiro del contrato.')
+    return { desde: menor(despuesDeLaUltima, c.fechaRetiro), hasta: c.fechaRetiro }
+  }
+  const hasta = menor(hoyIso(), retiro)
+  return { desde: menor(mayor(despuesDeLaUltima, `${hasta.slice(0, 4)}-01-01`), hasta), hasta }
+}
+
+function validar(s: SolicitudLiquidacion) {
+  exigirSinErrores([
+    FECHA.test(s.desde) && FECHA.test(s.hasta) ? null : 'Indica las fechas del período.',
+    s.hasta >= s.desde ? null : 'La fecha final es anterior a la inicial.',
+    s.incluir.length ? null : 'Elige al menos un concepto para liquidar.',
+    !s.salarioDesde || FECHA.test(s.salarioDesde) ? null : 'La fecha del salario pendiente no es válida.',
+  ])
+}
+
+/** Calcula la liquidación sin guardarla. */
+export async function simularLiquidacion(s: SolicitudLiquidacion): Promise<Simulacion> {
+  validar(s)
+  const c = await contratoExistente(s.contratoId)
+  const hasta = c.fechaRetiro && c.fechaRetiro < s.hasta ? c.fechaRetiro : s.hasta
+  const anio = Number(hasta.slice(0, 4))
+
+  const parametros: Record<number, ParametrosNomina> = {}
+  for (let a = partesFecha(s.desde).anio; a <= anio; a++) {
+    const p = await obtenerParametros(a)
+    if (!p) throw new ErrorNegocio(`Registra primero los parámetros de ${a} (salario mínimo, auxilio, porcentajes).`)
+    parametros[a] = p
+  }
+
+  const reemplaza = await oficialDelAnio(c.id, anio)
+  const [novedades, pagos, diasLaboradosPorMes] = await Promise.all([
+    novedadesDeContrato(c.id),
+    pagosParaDescontar(c.id, reemplaza?.id ?? null),
+    diasLaboradosEnNominas(c.id),
+  ])
+  const conSalario = s.incluir.some((g) => g === 'salario' || g === 'auxilio_transporte' || g === 'seguridad_social')
+  const salarioDesde = conSalario ? (s.salarioDesde ?? (await salarioDesdeSugerido(c.id, s.desde))) : null
+
+  try {
+    const resultado = calcularLiquidacion({
+      contrato: c,
+      desde: s.desde,
+      hasta: s.hasta,
+      parametros,
+      novedades: novedades.map((n): NovedadNomina => ({ tipo: n.tipo, fechaInicio: n.fechaInicio, fechaFin: n.fechaFin, diasPrevios: n.diasPrevios ?? undefined })),
+      diasLaboradosPorMes,
+      pagos,
+      incluir: s.incluir,
+      salarioDesde,
+    })
+    return { resultado, salarioDesde, reemplaza }
+  } catch (e) {
+    if (e instanceof ErrorNomina)
+      throw new ErrorNegocio(
+        e.message.startsWith('Faltan los días trabajados') ? `${e.message.replace(/\.$/, '')}: genera la nómina de ese mes e indica los días, o liquida un período más corto.` : e.message,
+      )
+    throw e
+  }
+}
+
+/**
+ * Guarda la liquidación. Como oficial, reemplaza la oficial del mismo contrato
+ * y año (que se conserva como "reemplazada", con la versión siguiente) y
+ * registra como pagadas las prestaciones liquidadas.
+ */
+export async function guardarLiquidacion(
+  s: SolicitudLiquidacion,
+  estado: 'simulacion' | 'oficial',
+  opciones: { usuarioId?: number | null; nota?: string | null; origen?: Liquidacion['origen'] } = {},
+): Promise<number> {
+  const { resultado, salarioDesde, reemplaza } = await simularLiquidacion(s)
+  const c = await contratoExistente(s.contratoId)
+  const e = await obtenerEmpleado(c.empleadoId)
+  const anio = Number(resultado.hasta.slice(0, 4))
+
+  return enTransaccion(async () => {
+    let version: number | null = null
+    if (estado === 'oficial') {
+      if (reemplaza) {
+        await borrarPagosDeLiquidacion(reemplaza.id)
+        await marcarReemplazada(reemplaza.id)
+      }
+      version = (await ultimaVersion(c.id, anio)) + 1
+    }
+    const id = await insertarLiquidacion(
+      {
+        contratoId: c.id,
+        tipo: s.tipo,
+        salarioDesde,
+        incluir: s.incluir,
+        estado,
+        version,
+        origen: opciones.origen ?? 'sistema',
+        nombre: `${e?.nombres ?? ''} ${e?.apellidos ?? ''}`.trim(),
+        documento: e ? `${e.tipoDocumento} ${e.documento}` : '',
+        cargo: c.cargo,
+        nota: opciones.nota?.trim() || null,
+        creadaPor: opciones.usuarioId ?? null,
+      },
+      resultado,
+    )
+    if (estado === 'oficial')
+      for (const p of resultado.pagos)
+        await insertarPago({ contratoId: c.id, concepto: p.concepto, desde: p.desde, hasta: p.hasta, valor: p.valor, dias: p.dias ?? null, fechaPago: null, origen: 'liquidacion', liquidacionId: id, nota: null })
+    await registrarAuditoria({
+      modulo: 'liquidaciones',
+      accion: estado === 'oficial' ? 'oficializar' : 'simular',
+      entidad: 'liquidacion',
+      entidadId: id,
+      detalle: { contratoId: c.id, tipo: s.tipo, desde: resultado.desde, hasta: resultado.hasta, neto: resultado.totales.neto, version, reemplaza: reemplaza?.id ?? null },
+    })
+    return id
+  })
+}
+
+/** Solo las simulaciones se borran: las oficiales se conservan. */
+export async function eliminarLiquidacion(id: number) {
+  const l = await obtenerLiquidacion(id)
+  if (!l) throw new ErrorNegocio('La liquidación no existe.')
+  if (l.estado !== 'simulacion') throw new ErrorNegocio('Las liquidaciones oficiales no se borran: vuelve a liquidar para crear una nueva versión.')
+  await enTransaccion(async () => {
+    await borrarLiquidacion(id)
+    await registrarAuditoria({ modulo: 'liquidaciones', accion: 'eliminar', entidad: 'liquidacion', entidadId: id, detalle: { contratoId: l.contratoId, desde: l.desde, hasta: l.hasta } })
+  })
+}
+
+// --- Pagos registrados a mano (p. ej. la prima de junio o vacaciones compensadas)
+
+export interface DatosPago {
+  contratoId: number
+  concepto: ConceptoPago
+  desde: string
+  hasta: string
+  valor: number
+  dias: number | null
+  fechaPago: string | null
+  nota: string | null
+}
+
+export async function registrarPago(d: DatosPago): Promise<number> {
+  const c = await contratoExistente(d.contratoId)
+  exigirSinErrores([
+    CONCEPTOS_PAGO.includes(d.concepto) ? null : 'Elige el concepto pagado.',
+    FECHA.test(d.desde) && FECHA.test(d.hasta) ? null : 'Indica el período que cubre el pago.',
+    d.hasta >= d.desde ? null : 'La fecha final es anterior a la inicial.',
+    d.desde >= c.fechaIngreso && (!c.fechaRetiro || d.hasta <= c.fechaRetiro) ? null : 'El período debe estar dentro del contrato.',
+    Number.isInteger(d.valor) && d.valor > 0 ? null : 'El valor debe ser mayor que cero.',
+    d.concepto !== 'vacaciones' || (d.dias !== null && d.dias > 0) ? null : 'Indica los días de vacaciones pagados.',
+    !d.fechaPago || FECHA.test(d.fechaPago) ? null : 'La fecha de pago no es válida.',
+  ])
+  return enTransaccion(async () => {
+    const id = await insertarPago({ ...d, dias: d.concepto === 'vacaciones' ? d.dias : null, nota: d.nota?.trim() || null, origen: 'manual', liquidacionId: null })
+    await registrarAuditoria({ modulo: 'liquidaciones', accion: 'registrar_pago', entidad: 'contrato', entidadId: c.id, detalle: { pagoId: id, concepto: d.concepto, desde: d.desde, hasta: d.hasta, valor: d.valor } })
+    return id
+  })
+}
+
+export async function eliminarPago(id: number) {
+  const p = await obtenerPago(id)
+  if (!p) throw new ErrorNegocio('El pago no existe.')
+  if (p.origen !== 'manual') throw new ErrorNegocio('Este pago lo registró una liquidación oficial: se quita al volver a liquidar.')
+  await enTransaccion(async () => {
+    await borrarPago(id)
+    await registrarAuditoria({ modulo: 'liquidaciones', accion: 'eliminar_pago', entidad: 'contrato', entidadId: p.contratoId, detalle: { pagoId: id, concepto: p.concepto, valor: p.valor } })
+  })
+}

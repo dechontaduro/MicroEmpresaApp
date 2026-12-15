@@ -20,12 +20,22 @@ export interface ReglasCalculo {
   pisoIncapacidadSoloJornadaCompleta: boolean
   /** Cotización por semanas: la ARL también usa la base por semanas. */
   arlPorSemanas: boolean
+  /**
+   * Liquidaciones: si el salario cambió en los últimos N meses del período, la
+   * base de cesantías y prima es el promedio del período (art. 253 C.S.T.:
+   * 3 meses). Si no, el salario vigente al final.
+   */
+  mesesCambioSalarioPromedio: number
+  /** Vacaciones disfrutadas: el sábado cuenta como día hábil (no se descuentan festivos). */
+  sabadoHabil: boolean
 }
 
 export const REGLAS_POR_DEFECTO: ReglasCalculo = {
   pensionEnLicenciaNoRemunerada: 'empleador',
   pisoIncapacidadSoloJornadaCompleta: true,
   arlPorSemanas: true,
+  mesesCambioSalarioPromedio: 3,
+  sabadoHabil: true,
 }
 
 /** Topes y franjas que fija la ley. */
@@ -43,4 +53,6 @@ export const LIMITES = {
   diasIncapacidadMaxEps: 180,
   /** Intereses de cesantías: 12 % anual. */
   interesesCesantias: 12,
+  /** Vacaciones: 15 días hábiles por cada 360 días trabajados. */
+  diasVacacionesPorAnio: 15,
 } as const
