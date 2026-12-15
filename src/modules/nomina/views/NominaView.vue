@@ -77,6 +77,8 @@ async function borrarPagoPrima() {
   pagoABorrar.value = null
 }
 
+/** Prima, totales y PILA son del mes completo: se ven en la segunda quincena (o el pago del mes), no en la primera. */
+const esSegunda = computed(() => pagoVisible.value === 'segunda')
 const mesDePrima = computed(() => nomina.value?.mes === 6 || nomina.value?.mes === 12)
 const totalPrima = computed(() => lineas.value.filter((l) => l.tipo === 'devengo' && l.concepto === 'prima').reduce((s, l) => s + l.valor, 0))
 const empleadosConPrima = computed(() => new Set(lineas.value.filter((l) => l.tipo === 'devengo' && l.concepto === 'prima').map((l) => l.nominaEmpleadoId)).size)
@@ -121,12 +123,20 @@ const totales = computed(() => [
   { etiqueta: 'Provisiones (informativo)', valor: suma('provisiones') },
   { etiqueta: 'Costo total', valor: suma('devengado') + suma('aportesEmpleador') + suma('provisiones'), destacado: true },
 ])
+/** Valor sin el signo $, para que la tabla quepa en el celular. */
+const miles = (v: number) => v.toLocaleString('es-CO')
+
+/** PILA por subsistema: lo que se descuenta a los empleados (deducciones) y lo que pone la empresa (aportes). */
 const pila = computed(() => {
-  const filasPila = SUBSISTEMAS_PILA.map((s) => ({
-    titulo: s.titulo,
-    valor: lineas.value.filter((l) => s.conceptos.includes(l.concepto)).reduce((t, l) => t + l.valor, 0),
-  })).filter((s) => s.valor)
-  return { filas: filasPila, total: filasPila.reduce((t, s) => t + s.valor, 0) }
+  const sumar = (conceptos: string[], tipo: NominaLinea['tipo']) =>
+    lineas.value.filter((l) => l.tipo === tipo && conceptos.includes(l.concepto)).reduce((t, l) => t + l.valor, 0)
+  const filasPila = SUBSISTEMAS_PILA.map((s) => {
+    const empleados = sumar(s.conceptos, 'deduccion')
+    const empresa = sumar(s.conceptos, 'aporte_empleador')
+    return { titulo: s.titulo, empleados, empresa, total: empleados + empresa }
+  }).filter((s) => s.total)
+  const total = (campo: 'empleados' | 'empresa' | 'total') => filasPila.reduce((t, s) => t + s[campo], 0)
+  return { filas: filasPila, empleados: total('empleados'), empresa: total('empresa'), total: total('total') }
 })
 const recobros = computed(() => {
   const eps = lineas.value.filter((l) => l.pagador === 'eps').reduce((t, l) => t + l.valor, 0)
@@ -283,7 +293,7 @@ const TEXTOS_CONFIRMAR = {
       </v-card-text>
     </v-card>
 
-    <v-card v-if="mesDePrima">
+    <v-card v-if="mesDePrima && esSegunda">
       <v-card-item prepend-icon="mdi-gift-outline" title="Prima de servicios" :subtitle="`${nomina.mes === 6 ? 'Primer' : 'Segundo'} semestre de ${nomina.anio}`">
         <template v-if="nomina.incluyePrima" #append>
           <span class="text-title-medium font-weight-bold">{{ formatearPesos(totalPrima) }}</span>
@@ -344,19 +354,6 @@ const TEXTOS_CONFIRMAR = {
     </v-dialog>
 
     <v-card>
-      <v-card-item prepend-icon="mdi-sigma" title="Totales del mes" :subtitle="`${filas.length} empleados`" />
-      <v-card-text class="pt-0">
-        <div v-for="t in totales" :key="t.etiqueta" class="d-flex justify-space-between py-1" :class="{ 'font-weight-bold': t.destacado }">
-          <span>{{ t.etiqueta }}</span>
-          <span>{{ formatearPesos(t.valor) }}</span>
-        </div>
-        <div v-if="recobros.eps || recobros.arl" class="text-body-small text-medium-emphasis mt-2">
-          Incluye incapacidades o licencias por recobrar: {{ recobros.eps ? `EPS ${formatearPesos(recobros.eps)}` : '' }}{{ recobros.eps && recobros.arl ? ' · ' : '' }}{{ recobros.arl ? `ARL ${formatearPesos(recobros.arl)}` : '' }}.
-        </div>
-      </v-card-text>
-    </v-card>
-
-    <v-card>
       <v-card-item prepend-icon="mdi-account-cash-outline" title="Empleados" />
       <v-list lines="two" class="pt-0">
         <template v-for="(f, i) in filas" :key="f.id">
@@ -396,19 +393,48 @@ const TEXTOS_CONFIRMAR = {
       </v-card-actions>
     </v-card>
 
-    <v-card v-if="pila.filas.length">
-      <v-card-item prepend-icon="mdi-bank-transfer" title="Planilla de aportes (PILA)" subtitle="Lo que se paga por cada subsistema: parte del empleado más parte de la empresa" />
+    <v-card v-if="esSegunda">
+      <v-card-item prepend-icon="mdi-sigma" title="Totales del mes" :subtitle="`${filas.length} empleados`" />
       <v-card-text class="pt-0">
-        <div v-for="s in pila.filas" :key="s.titulo" class="d-flex justify-space-between py-1">
-          <span>{{ s.titulo }}</span>
-          <span>{{ formatearPesos(s.valor) }}</span>
+        <div v-for="t in totales" :key="t.etiqueta" class="d-flex justify-space-between py-1" :class="{ 'font-weight-bold': t.destacado }">
+          <span>{{ t.etiqueta }}</span>
+          <span>{{ formatearPesos(t.valor) }}</span>
         </div>
-        <v-divider class="my-2" />
-        <div class="d-flex justify-space-between font-weight-bold">
-          <span>Total planilla</span>
-          <span>{{ formatearPesos(pila.total) }}</span>
+        <div v-if="recobros.eps || recobros.arl" class="text-body-small text-medium-emphasis mt-2">
+          Incluye incapacidades o licencias por recobrar: {{ recobros.eps ? `EPS ${formatearPesos(recobros.eps)}` : '' }}{{ recobros.eps && recobros.arl ? ' · ' : '' }}{{ recobros.arl ? `ARL ${formatearPesos(recobros.arl)}` : '' }}.
         </div>
       </v-card-text>
+    </v-card>
+
+    <v-card v-if="esSegunda && pila.filas.length">
+      <v-card-item prepend-icon="mdi-bank-transfer" title="Planilla de aportes (PILA)" subtitle="Por subsistema, en pesos" />
+      <v-table density="compact" class="tabla-pila">
+        <thead>
+          <tr>
+            <th>Subsistema</th>
+            <th class="text-right">Empleados</th>
+            <th class="text-right">Empresa</th>
+            <th class="text-right">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="s in pila.filas" :key="s.titulo">
+            <td>{{ s.titulo }}</td>
+            <td class="text-right">{{ s.empleados ? miles(s.empleados) : '—' }}</td>
+            <td class="text-right">{{ s.empresa ? miles(s.empresa) : '—' }}</td>
+            <td class="text-right">{{ miles(s.total) }}</td>
+          </tr>
+        </tbody>
+        <tfoot>
+          <tr class="font-weight-bold">
+            <td>Total planilla</td>
+            <td class="text-right">{{ miles(pila.empleados) }}</td>
+            <td class="text-right">{{ miles(pila.empresa) }}</td>
+            <td class="text-right">{{ miles(pila.total) }}</td>
+          </tr>
+        </tfoot>
+      </v-table>
+      <v-card-text class="text-body-small text-medium-emphasis pt-2">La parte de los empleados se les descuenta en la nómina; la de la empresa es un costo adicional.</v-card-text>
     </v-card>
 
     <v-dialog :model-value="!!confirmar" max-width="440" @update:model-value="confirmar = null">
@@ -422,3 +448,17 @@ const TEXTOS_CONFIRMAR = {
     </v-dialog>
   </div>
 </template>
+
+<style scoped>
+.tabla-pila :deep(th),
+.tabla-pila :deep(td) {
+  padding-inline: 6px !important;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.tabla-pila :deep(th:first-child),
+.tabla-pila :deep(td:first-child) {
+  padding-inline-start: 16px !important;
+  white-space: normal;
+}
+</style>
