@@ -5,6 +5,10 @@ import { useNotificacion } from '@/core/composables/useNotificacion'
 import { formatearPesos } from '@/core/utils/dinero'
 import { mensajeError } from '@/core/utils/errores'
 import { useAuthStore } from '@/modules/auth/store'
+import { pagosDePrima } from '@/modules/liquidaciones/repository'
+import type { PagoPrestacionRegistro } from '@/modules/liquidaciones/schema'
+import { eliminarPago } from '@/modules/liquidaciones/servicio'
+import { formatearFecha } from '@/core/utils/fechas'
 import { nombreMes } from '../cierres'
 import { SUBSISTEMAS_PILA } from '../etiquetas'
 import { empleadosDeNomina, lineasDeEmpleados, obtenerNomina } from '../repository'
@@ -27,10 +31,14 @@ const router = useRouter()
 const auth = useAuthStore()
 const { notificar } = useNotificacion()
 const puedeEditar = auth.puede('nomina', 'editar')
+const puedeBorrarPagos = auth.puede('liquidaciones', 'editar')
 
 const nomina = ref<Nomina | null>(null)
 const filas = ref<NominaEmpleado[]>([])
 const lineas = ref<NominaLinea[]>([])
+/** Prima del semestre que ya estaba pagada (a mano, por liquidación o con otra nómina). */
+const primaPagada = ref<PagoPrestacionRegistro[]>([])
+const pagoABorrar = ref<PagoPrestacionRegistro | null>(null)
 const cargando = ref(true)
 const trabajando = ref(false)
 const error = ref('')
@@ -45,11 +53,30 @@ async function cargar() {
   lineas.value = await lineasDeEmpleados(filas.value.map((f) => f.id))
   diasEditados.value = Object.fromEntries(filas.value.filter((f) => esPorDias(f)).map((f) => [f.contratoId, f.diasLaborados]))
   if (nomina.value) fecha.value = fechaPago(nomina.value, pagoVisible.value)
+  const n = nomina.value
+  primaPagada.value =
+    n && (n.mes === 6 || n.mes === 12)
+      ? (await pagosDePrima(filas.value.map((f) => f.contratoId), `${n.anio}-${n.mes === 6 ? '01-01' : '07-01'}`, `${n.anio}-${n.mes === 6 ? '06-30' : '12-31'}`)).filter((p) => p.nominaId !== n.id)
+      : []
   cargando.value = false
 }
 onMounted(cargar)
 
 const borrador = computed(() => nomina.value?.estado === 'borrador')
+const nombreDe = (contratoId: number) => filas.value.find((f) => f.contratoId === contratoId)?.nombre ?? ''
+const ORIGEN_PAGO: Record<PagoPrestacionRegistro['origen'], string> = { manual: 'registrado a mano', liquidacion: 'por liquidación oficial', nomina: 'con otra nómina' }
+
+async function borrarPagoPrima() {
+  const p = pagoABorrar.value
+  if (!p) return
+  // Se borra el pago y, si la nómina está en borrador, se recalcula para incluir la prima.
+  await ejecutar(async () => {
+    await eliminarPago(p.id)
+    if (borrador.value) await recalcularNomina(props.id)
+  }, 'Pago de prima borrado')
+  pagoABorrar.value = null
+}
+
 const mesDePrima = computed(() => nomina.value?.mes === 6 || nomina.value?.mes === 12)
 const totalPrima = computed(() => lineas.value.filter((l) => l.tipo === 'devengo' && l.concepto === 'prima').reduce((s, l) => s + l.valor, 0))
 const empleadosConPrima = computed(() => new Set(lineas.value.filter((l) => l.tipo === 'devengo' && l.concepto === 'prima').map((l) => l.nominaEmpleadoId)).size)
@@ -257,7 +284,7 @@ const TEXTOS_CONFIRMAR = {
     </v-card>
 
     <v-card v-if="mesDePrima">
-      <v-card-item prepend-icon="mdi-gift-outline" :title="`Prima de servicios · ${nomina.mes === 6 ? '1.er' : '2.º'} semestre`">
+      <v-card-item prepend-icon="mdi-gift-outline" title="Prima de servicios" :subtitle="`${nomina.mes === 6 ? 'Primer' : 'Segundo'} semestre de ${nomina.anio}`">
         <template v-if="nomina.incluyePrima" #append>
           <span class="text-title-medium font-weight-bold">{{ formatearPesos(totalPrima) }}</span>
         </template>
@@ -275,7 +302,7 @@ const TEXTOS_CONFIRMAR = {
         />
         <div class="text-body-small text-medium-emphasis mt-1">
           <template v-if="nomina.incluyePrima && !empleadosConPrima">
-            Nadie recibe prima en esta nómina: ya estaba pagada o no se causó. Revisa los avisos de cada empleado.
+            Nadie recibe prima en esta nómina: {{ primaPagada.length ? 'ya estaba pagada (ver abajo).' : 'no se causó. Revisa los avisos de cada empleado.' }}
           </template>
           <template v-else-if="nomina.incluyePrima">
             {{ empleadosConPrima }} {{ empleadosConPrima === 1 ? 'empleado la recibe' : 'empleados la reciben' }} en el pago {{ hayQuincenales ? 'de la segunda quincena' : 'del mes' }}, y aparece en su comprobante.
@@ -284,8 +311,37 @@ const TEXTOS_CONFIRMAR = {
           </template>
           <template v-else>La prima del semestre se debe pagar a más tardar el {{ nomina.mes === 6 ? '30 de junio' : '20 de diciembre' }}.</template>
         </div>
+        <template v-if="primaPagada.length">
+          <div class="text-title-small mt-4">Ya pagada del semestre</div>
+          <div class="text-body-small text-medium-emphasis mb-1">Se descuenta de la prima de esta nómina.</div>
+          <v-list density="compact" lines="two" class="py-0 bg-transparent">
+            <v-list-item v-for="p in primaPagada" :key="p.id" class="px-0">
+              <v-list-item-title>{{ nombreDe(p.contratoId) }} · {{ formatearPesos(p.valor) }}</v-list-item-title>
+              <v-list-item-subtitle class="text-wrap">
+                {{ ORIGEN_PAGO[p.origen] }}{{ p.fechaPago ? ` · pagada el ${formatearFecha(p.fechaPago)}` : '' }} · {{ formatearFecha(p.desde) }} a {{ formatearFecha(p.hasta) }}{{ p.nota ? ` · ${p.nota}` : '' }}
+              </v-list-item-subtitle>
+              <template v-if="p.origen === 'manual' && puedeBorrarPagos" #append>
+                <v-btn icon="mdi-delete-outline" size="small" variant="text" title="Borrar este pago" @click="pagoABorrar = p" />
+              </template>
+            </v-list-item>
+          </v-list>
+        </template>
       </v-card-text>
     </v-card>
+
+    <v-dialog :model-value="!!pagoABorrar" max-width="420" @update:model-value="pagoABorrar = null">
+      <v-card v-if="pagoABorrar" title="¿Borrar el pago de prima?">
+        <v-card-text>
+          Se borra el pago de {{ formatearPesos(pagoABorrar.valor) }} a {{ nombreDe(pagoABorrar.contratoId) }} registrado a mano.
+          {{ borrador ? 'La nómina se recalcula y, si está activada, incluye la prima.' : '' }} Hazlo solo si esa prima no se pagó.
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn @click="pagoABorrar = null">Cancelar</v-btn>
+          <v-btn color="error" variant="flat" :loading="trabajando" @click="borrarPagoPrima">Borrar</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <v-card>
       <v-card-item prepend-icon="mdi-sigma" title="Totales del mes" :subtitle="`${filas.length} empleados`" />

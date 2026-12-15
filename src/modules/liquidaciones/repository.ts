@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, lte } from 'drizzle-orm'
 import { db } from '@/core/db/drizzle'
 import { ahoraIso } from '@/core/utils/fechas'
 import type { PagoPrestacion, ResultadoLiquidacion } from '@/core/nomina-engine'
@@ -142,6 +142,17 @@ export async function borrarPago(id: number) {
 
 export async function borrarPagosDeLiquidacion(liquidacionId: number) {
   await db.delete(pagosPrestaciones).where(eq(pagosPrestaciones.liquidacionId, liquidacionId))
+}
+
+/** Pagos de prima de varios contratos que tocan el período (p. ej. un semestre). */
+export async function pagosDePrima(contratoIds: number[], desde: string, hasta: string): Promise<PagoPrestacionRegistro[]> {
+  if (!contratoIds.length) return []
+  return db
+    .select()
+    .from(pagosPrestaciones)
+    .where(and(inArray(pagosPrestaciones.contratoId, contratoIds), eq(pagosPrestaciones.concepto, 'prima'), lte(pagosPrestaciones.desde, hasta), gte(pagosPrestaciones.hasta, desde)))
+    .orderBy(asc(pagosPrestaciones.desde))
+    .all()
 }
 
 export async function borrarPagosDeNomina(nominaId: number) {
