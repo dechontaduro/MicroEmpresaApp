@@ -6,3 +6,7 @@ dev-dist
 coverage
 *.tsbuildinfo
 *.local.json
+
+# Copias de la base descargadas desde la app (datos reales)
+dbbackups/
+*.sqlite3
