@@ -244,4 +244,4 @@ Lo que se cargue a mano queda en las mismas tablas, así un importador futuro so
 2. ¿Los PDF llevan el logo y los datos de la empresa?
 3. ¿Desde qué año se van a cargar datos, para precargar los parámetros oficiales de esos años?
 4. ¿Dónde se publicará la PWA (Firebase Hosting, Netlify, Cloudflare Pages u otro)? Se necesita un dominio con HTTPS para el login de Google.
-5. Las reglas de la cotización por semanas y de los aportes durante una licencia no remunerada conviene **validarlas con el contador** antes de la fase 3.
+5. Las reglas de la cotización por semanas, de los aportes durante una licencia no remunerada y las demás marcadas con ⚖️ en [`REGLAS-NOMINA.md`](REGLAS-NOMINA.md) conviene **validarlas con el contador**. El motor ya las tiene en `src/core/nomina-engine/reglas.ts` para ajustarlas sin rehacer cálculos.

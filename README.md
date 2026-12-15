@@ -17,6 +17,7 @@ npm run icons        # regenerar los íconos de la PWA desde public/logo.svg
 ## Estructura
 
 - `src/core/db`: worker de SQLite, cliente, Drizzle y migraciones (se aplican solas al abrir la app).
+- `src/core/nomina-engine`: motor de nómina puro (sin Vue ni base de datos). Reglas y dudas para el contador en `docs/REGLAS-NOMINA.md`.
 - `src/core/utils`: fechas (días 360) y dinero (pesos enteros).
 - `src/modules/<módulo>`: `schema.ts`, `repository.ts`, `store.ts`, `routes.ts`, `views/`.
 - `drizzle/`: migraciones SQL generadas por drizzle-kit. **No editar a mano una migración ya publicada**: crear una nueva.
