@@ -43,6 +43,27 @@
       "when": 1797307486837,
       "tag": "0005_liquidaciones",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797310164284,
+      "tag": "0006_fechas_de_pago",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797312738219,
+      "tag": "0007_auxilio_primera_quincena",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797313294591,
+      "tag": "0008_prima_en_nomina",
+      "breakpoints": true
     }
   ]
 }

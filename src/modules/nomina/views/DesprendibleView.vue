@@ -7,8 +7,9 @@ import { nombreMes } from '../cierres'
 import { NOMBRES_CONCEPTO, NOMBRES_PAGADOR } from '../etiquetas'
 import { lineasDeEmpleados, obtenerEmpleadoNomina, obtenerNomina } from '../repository'
 import type { Nomina, NominaEmpleado, NominaLinea } from '../schema'
+import { fechaPago, type Quincena } from '../servicio'
 
-const props = defineProps<{ id: number; contratoId: number }>()
+const props = defineProps<{ id: number; contratoId: number; pago?: Quincena }>()
 const empresa = useEmpresaStore()
 
 const nomina = ref<Nomina | null>(null)
@@ -16,6 +17,35 @@ const fila = ref<NominaEmpleado | null>(null)
 const lineas = ref<NominaLinea[]>([])
 const cargando = ref(true)
 const verDetalle = ref(false)
+const pedido = ref<Quincena>(props.pago ?? 'segunda')
+
+const quincenal = computed(() => fila.value?.periodicidadPago === 'quincenal')
+/** Quien cobra por mes tiene un solo recibo: el de fin de mes. */
+const recibo = computed<Quincena | 'mes'>(() => (!quincenal.value ? 'mes' : pedido.value))
+const mesTexto = computed(() => (nomina.value ? nombreMes(nomina.value.anio, nomina.value.mes) : ''))
+const tituloRecibo = computed(() =>
+  recibo.value === 'mes' ? mesTexto.value : `${recibo.value === 'primera' ? '1.ª' : '2.ª'} quincena de ${mesTexto.value}`,
+)
+const fechaDePago = computed(() => (nomina.value ? fechaPago(nomina.value, recibo.value === 'primera' ? 'primera' : 'segunda') : ''))
+/** Período que cubre el recibo: la primera quincena va hasta el 15. */
+const periodo = computed(() => {
+  const f = fila.value
+  if (!f?.desde || !f.hasta) return null
+  const dia15 = `${f.desde.slice(0, 7)}-15`
+  if (recibo.value === 'primera') return { desde: f.desde, hasta: f.hasta < dia15 ? f.hasta : dia15 }
+  if (recibo.value === 'segunda') {
+    const dia16 = `${f.desde.slice(0, 7)}-16`
+    return { desde: f.desde > dia16 ? f.desde : dia16, hasta: f.hasta }
+  }
+  return { desde: f.desde, hasta: f.hasta }
+})
+const segunda = computed(() => (fila.value ? fila.value.neto - fila.value.pagoPrimeraQuincena : 0))
+
+function cambiarRecibo(q: Quincena | 'mes') {
+  if (q === 'mes') return
+  pedido.value = q
+  history.replaceState(history.state, '', `#/nomina/${props.id}/empleado/${props.contratoId}?pago=${q}`)
+}
 
 onMounted(async () => {
   await empresa.cargar()
@@ -58,7 +88,21 @@ function etiquetaDias(l: NominaLinea) {
   </v-alert>
 
   <div v-else class="d-flex flex-column ga-4">
-    <div class="d-flex justify-end ga-2 no-imprimir">
+    <div class="d-flex flex-wrap align-center ga-2 no-imprimir">
+      <v-btn-toggle
+        v-if="quincenal"
+        :model-value="recibo"
+        mandatory
+        color="primary"
+        variant="outlined"
+        density="comfortable"
+        divided
+        @update:model-value="cambiarRecibo"
+      >
+        <v-btn value="primera" class="text-none">1.ª quincena</v-btn>
+        <v-btn value="segunda" class="text-none">2.ª quincena</v-btn>
+      </v-btn-toggle>
+      <v-spacer />
       <v-btn variant="tonal" prepend-icon="mdi-printer-outline" @click="imprimir">Imprimir o guardar PDF</v-btn>
     </div>
 
@@ -71,20 +115,43 @@ function etiquetaDias(l: NominaLinea) {
           </div>
           <div class="text-right">
             <div class="text-title-small">Comprobante de pago</div>
-            <div class="text-body-small text-medium-emphasis">{{ nombreMes(nomina.anio, nomina.mes) }}{{ nomina.estado === 'borrador' ? ' · borrador' : '' }}</div>
+            <div class="text-body-small">{{ tituloRecibo }}{{ nomina.estado === 'borrador' ? ' · borrador' : '' }}</div>
+            <div class="text-body-small">Fecha de pago: <strong>{{ formatearFecha(fechaDePago) }}</strong></div>
           </div>
         </div>
         <v-divider class="mb-3" />
         <div class="text-title-medium">{{ fila.nombre }}</div>
         <div class="text-body-medium text-medium-emphasis">{{ fila.documento }} · {{ fila.cargo }}</div>
-        <div class="text-body-small text-medium-emphasis">Período: {{ formatearFecha(fila.desde) }} a {{ formatearFecha(fila.hasta) }}</div>
-        <div class="d-flex flex-wrap ga-1 mt-2">
+        <div v-if="periodo" class="text-body-small text-medium-emphasis">Período: {{ formatearFecha(periodo.desde) }} a {{ formatearFecha(periodo.hasta) }}</div>
+        <div v-if="recibo !== 'primera'" class="d-flex flex-wrap ga-1 mt-2">
           <v-chip v-for="d in dias" :key="d.etiqueta" size="small" variant="tonal">{{ d.etiqueta }}: {{ d.valor }}</v-chip>
         </div>
       </v-card-text>
     </v-card>
 
-    <v-card>
+    <v-card v-if="recibo === 'primera'">
+      <v-card-text>
+        <div class="d-flex justify-space-between ga-2 py-1">
+          <span>Salario (mitad del mes)</span>
+          <span class="text-no-wrap">{{ formatearPesos(fila.pagoPrimeraQuincena - fila.auxilioPrimeraQuincena) }}</span>
+        </div>
+        <div v-if="fila.auxilioPrimeraQuincena" class="d-flex justify-space-between ga-2 py-1">
+          <span>Auxilio de transporte (mitad del mes)</span>
+          <span class="text-no-wrap">{{ formatearPesos(fila.auxilioPrimeraQuincena) }}</span>
+        </div>
+        <div class="text-body-small text-medium-emphasis mt-1">
+          {{ fila.auxilioPrimeraQuincena ? '' : 'El auxilio de transporte se paga en la segunda quincena. ' }}Las novedades y las deducciones de salud y pensión del mes se liquidan en la segunda quincena.
+        </div>
+        <v-divider class="my-3" />
+        <div class="d-flex justify-space-between text-title-large font-weight-bold">
+          <span>Neto a pagar</span>
+          <span>{{ formatearPesos(fila.pagoPrimeraQuincena) }}</span>
+        </div>
+        <div v-if="!fila.pagoPrimeraQuincena" class="text-body-small text-medium-emphasis mt-1">No tiene pago en la primera quincena: ingresó después del 15.</div>
+      </v-card-text>
+    </v-card>
+
+    <v-card v-else>
       <v-card-item title="Devengado" />
       <v-card-text class="pt-0">
         <div v-for="l in de('devengo')" :key="l.id" class="py-1">
@@ -116,22 +183,38 @@ function etiquetaDias(l: NominaLinea) {
 
       <v-divider />
       <v-card-text>
+        <template v-if="recibo === 'segunda'">
+          <div class="d-flex justify-space-between"><span>Neto del mes</span><span>{{ formatearPesos(fila.neto) }}</span></div>
+          <div class="d-flex justify-space-between">
+            <span>Menos primera quincena (pagada el {{ formatearFecha(fechaPago(nomina, 'primera')) }})</span>
+            <span class="text-no-wrap">− {{ formatearPesos(fila.pagoPrimeraQuincena) }}</span>
+          </div>
+          <v-divider class="my-2" />
+        </template>
         <div class="d-flex justify-space-between text-title-large font-weight-bold">
           <span>Neto a pagar</span>
-          <span>{{ formatearPesos(fila.neto) }}</span>
+          <span :class="{ 'text-error': segunda < 0 && recibo === 'segunda' }">{{ formatearPesos(recibo === 'segunda' ? segunda : fila.neto) }}</span>
         </div>
-        <div v-if="fila.periodicidadPago === 'quincenal'" class="mt-2">
-          <div class="d-flex justify-space-between"><span>Primera quincena</span><span>{{ formatearPesos(fila.pagoPrimeraQuincena) }}</span></div>
-          <div class="d-flex justify-space-between"><span>Segunda quincena</span><span>{{ formatearPesos(fila.neto - fila.pagoPrimeraQuincena) }}</span></div>
-        </div>
+        <div v-if="recibo === 'segunda' && segunda < 0" class="text-body-small text-error mt-1">Lo pagado en la primera quincena supera el neto del mes.</div>
       </v-card-text>
     </v-card>
 
-    <div class="no-imprimir">
+    <div class="firma mt-6 d-none d-print-flex">
+      <div>
+        <div class="linea" />
+        <div class="text-body-small">Recibí conforme: {{ fila.nombre }} · {{ fila.documento }}</div>
+      </div>
+      <div>
+        <div class="linea" />
+        <div class="text-body-small">Por la empresa</div>
+      </div>
+    </div>
+
+    <div v-if="recibo !== 'primera'" class="no-imprimir">
       <v-switch v-model="verDetalle" color="primary" inset label="Ver cómo se calculó cada valor" hide-details />
     </div>
 
-    <v-card class="no-imprimir">
+    <v-card v-if="recibo !== 'primera'" class="no-imprimir">
       <v-card-item title="Para la empresa" subtitle="No se descuenta al empleado" />
       <v-card-text class="pt-0">
         <div class="text-title-small mb-1">Aportes</div>
@@ -152,3 +235,17 @@ function etiquetaDias(l: NominaLinea) {
     </v-card>
   </div>
 </template>
+
+<style scoped>
+.firma {
+  gap: 48px;
+}
+.firma > div {
+  flex: 1;
+}
+.linea {
+  border-bottom: 1px solid currentColor;
+  height: 48px;
+  margin-bottom: 4px;
+}
+</style>

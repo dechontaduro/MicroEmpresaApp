@@ -7,9 +7,14 @@ import { todosLosContratos } from '@/modules/contratacion/repository'
 import type { ContratoConSalarios } from '@/modules/contratacion/reglas'
 import { listarEmpleados } from '@/modules/empleados/repository'
 import { novedadesEntre } from '@/modules/novedades/repository'
-import { obtenerParametros } from '@/modules/parametros/repository'
+import { obtenerEmpresa, obtenerParametros } from '@/modules/parametros/repository'
 import { nombreMes } from './cierres'
+import { formatearPesos } from '@/core/utils/dinero'
+import { formatearFecha } from '@/core/utils/fechas'
+import { borrarPagosDeNomina, fijarFechaPagosDeNomina, insertarPago } from '@/modules/liquidaciones/repository'
+import { primaParaNomina, type PrimaNomina } from '@/modules/liquidaciones/servicio'
 import {
+  actualizarPagos,
   borrarEmpleadosDeNomina,
   borrarNomina,
   buscarNominaMes,
@@ -21,22 +26,67 @@ import {
   obtenerNomina,
   type FilaEmpleadoNomina,
 } from './repository'
-import type { Nomina } from './schema'
+import type { Nomina, NominaEmpleado } from './schema'
 
-/**
- * Primera quincena: la mitad del salario y del auxilio del mes (sin pasar del
- * neto). La segunda paga el resto, con las novedades y las deducciones.
- * Si el contrato empieza después del 15, todo se paga en la segunda.
- */
-export function calcularPrimeraQuincena(r: ResultadoNomina): number {
-  if (Number(r.desde.slice(8, 10)) > 15) return 0
-  const base = r.lineas.filter((l) => l.concepto === 'salario' || l.concepto === 'auxilio_transporte').reduce((s, l) => s + l.valor, 0)
-  return Math.max(0, Math.min(r.totales.neto, alPeso(base / 2)))
+export interface PrimeraQuincena {
+  /** Total que se paga el 15. */
+  pago: number
+  /** Parte del pago que es auxilio de transporte; el resto es salario. */
+  auxilio: number
 }
 
-/** Calcula todos los contratos vigentes en el mes con los datos actuales. */
-async function calcularMes(anio: number, mes: number, diasLaborados: Map<number, number | null>): Promise<FilaEmpleadoNomina[]> {
+/**
+ * Primera quincena: la mitad del salario del mes y, si la empresa lo reparte,
+ * la mitad del auxilio de transporte (sin pasar del neto). La segunda paga el
+ * resto, con las novedades y las deducciones. Si el contrato empieza después
+ * del 15, todo se paga en la segunda.
+ */
+export function calcularPrimeraQuincena(r: ResultadoNomina, auxilioEnPrimera = true): PrimeraQuincena {
+  if (Number(r.desde.slice(8, 10)) > 15) return { pago: 0, auxilio: 0 }
+  const valor = (concepto: string) => r.lineas.filter((l) => l.concepto === concepto).reduce((s, l) => s + l.valor, 0)
+  // Se redondea el total (no cada mitad) para no pagar un peso de más.
+  const auxilioMes = auxilioEnPrimera ? valor('auxilio_transporte') : 0
+  const pago = Math.max(0, Math.min(r.totales.neto, alPeso((valor('salario') + auxilioMes) / 2)))
+  return { pago, auxilio: Math.min(alPeso(auxilioMes / 2), pago) }
+}
+
+/** Fechas de pago que se proponen: el 15 y el último día del mes. */
+export function fechasPagoSugeridas(anio: number, mes: number): { primera: string; segunda: string } {
+  return { primera: `${anio}-${String(mes).padStart(2, '0')}-15`, segunda: ultimoDiaMes(anio, mes) }
+}
+
+/** Fecha de pago de una quincena; las nóminas sin fecha guardada usan la sugerida. */
+export function fechaPago(n: Pick<Nomina, 'anio' | 'mes' | 'fechaPagoPrimera' | 'fechaPagoSegunda'>, quincena: Quincena): string {
+  const sugeridas = fechasPagoSugeridas(n.anio, n.mes)
+  return quincena === 'primera' ? (n.fechaPagoPrimera ?? sugeridas.primera) : (n.fechaPagoSegunda ?? sugeridas.segunda)
+}
+
+export type Quincena = 'primera' | 'segunda'
+
+/**
+ * Lo que se le paga a un empleado en una quincena. Quien cobra por mes recibe
+ * todo en la segunda (el pago de fin de mes).
+ */
+export function montoQuincena(f: Pick<NominaEmpleado, 'periodicidadPago' | 'neto' | 'pagoPrimeraQuincena' | 'error'>, quincena: Quincena): number {
+  if (f.error) return 0
+  if (f.periodicidadPago === 'mensual') return quincena === 'primera' ? 0 : f.neto
+  return quincena === 'primera' ? f.pagoPrimeraQuincena : f.neto - f.pagoPrimeraQuincena
+}
+
+/**
+ * Calcula todos los contratos vigentes en el mes con los datos actuales.
+ * Con `primeraFija` (la primera quincena ya se pagó) se conserva lo pagado
+ * a cada empleado en vez de volver a calcularlo.
+ */
+async function calcularMes(
+  anio: number,
+  mes: number,
+  diasLaborados: Map<number, number | null>,
+  primeraFija: Map<number, PrimeraQuincena> | null = null,
+  incluyePrima = false,
+): Promise<FilaEmpleadoNomina[]> {
   const parametros = await obtenerParametros(anio)
+  const auxilioEnPrimera = (await obtenerEmpresa())?.auxilioPrimeraQuincena ?? true
   if (!parametros) throw new ErrorNegocio(`Registra primero los parámetros de ${anio} (salario mínimo, auxilio, porcentajes).`)
 
   const inicio = primerDiaMes(anio, mes)
@@ -44,7 +94,7 @@ async function calcularMes(anio: number, mes: number, diasLaborados: Map<number,
   const [contratos, empleados, novedades] = await Promise.all([todosLosContratos(), listarEmpleados(), novedadesEntre(inicio, fin)])
   const vigentes = contratos.filter((c: ContratoConSalarios) => c.fechaIngreso <= fin && (!c.fechaRetiro || c.fechaRetiro >= inicio))
 
-  return vigentes.map((c) => {
+  return Promise.all(vigentes.map(async (c) => {
     const e = empleados.find((x) => x.id === c.empleadoId)!
     const dias = c.jornada === 'por_dias' ? (diasLaborados.get(c.id) ?? null) : null
     const fila: FilaEmpleadoNomina = {
@@ -56,6 +106,8 @@ async function calcularMes(anio: number, mes: number, diasLaborados: Map<number,
       diasLaborados: dias,
       resultado: null,
       pagoPrimeraQuincena: 0,
+      auxilioPrimeraQuincena: 0,
+      prima: null,
       error: null,
     }
     if (c.jornada === 'por_dias' && dias === null) {
@@ -68,13 +120,56 @@ async function calcularMes(anio: number, mes: number, diasLaborados: Map<number,
     try {
       const r = calcularNominaMes({ anio, mes, contrato: c, parametros, novedades: propias, diasLaborados: dias ?? undefined })
       fila.resultado = r
-      if (r && c.periodicidadPago === 'quincenal') fila.pagoPrimeraQuincena = calcularPrimeraQuincena(r)
+      if (r && c.periodicidadPago === 'quincenal') {
+        const primera = primeraFija ? (primeraFija.get(c.id) ?? { pago: 0, auxilio: 0 }) : calcularPrimeraQuincena(r, auxilioEnPrimera)
+        fila.pagoPrimeraQuincena = primera.pago
+        fila.auxilioPrimeraQuincena = primera.auxilio
+        if (fila.pagoPrimeraQuincena > r.totales.neto)
+          r.avisos.push(`Lo pagado en la primera quincena (${formatearPesos(fila.pagoPrimeraQuincena)}) supera el neto del mes: la segunda quincena queda en negativo.`)
+      }
+      // La prima va después de calcular la primera quincena: se paga en la segunda (o con el pago mensual).
+      if (r && incluyePrima) {
+        try {
+          const prima = await primaParaNomina(c, anio, mes, parametros, dias)
+          if (prima) {
+            r.avisos.push(...prima.avisos)
+            if (prima.valor) {
+              agregarPrima(r, prima)
+              fila.prima = { valor: prima.valor, desde: prima.desde, hasta: prima.hasta }
+            } else if (prima.yaPagado) {
+              r.avisos.push(`La prima del semestre ya estaba pagada (${formatearPesos(prima.yaPagado)}): no se incluye en esta nómina.`)
+            }
+          }
+        } catch (e) {
+          if (!(e instanceof ErrorNomina)) throw e
+          r.avisos.push(`No se incluyó la prima: ${e.message}`)
+        }
+      }
     } catch (e) {
       if (!(e instanceof ErrorNomina)) throw e
       fila.error = e.message
     }
     return fila
+  }))
+}
+
+/**
+ * Suma la prima al pago del mes como un devengo más. No es salario: no entra
+ * en el IBC ni cambia los aportes ni las provisiones (art. 307 C.S.T.).
+ */
+function agregarPrima(r: ResultadoNomina, prima: PrimaNomina) {
+  let i = r.lineas.length
+  while (i > 0 && r.lineas[i - 1]!.tipo !== 'devengo') i--
+  r.lineas.splice(i, 0, {
+    concepto: 'prima',
+    tipo: 'devengo',
+    valor: prima.valor,
+    dias: prima.dias,
+    base: prima.base,
+    explicacion: `Prima del ${formatearFecha(prima.desde)} al ${formatearFecha(prima.hasta)}: ${prima.explicacion}. No es salario: no tiene aportes.`,
   })
+  r.totales.devengado += prima.valor
+  r.totales.neto += prima.valor
 }
 
 async function guardarCalculo(nominaId: number, filas: FilaEmpleadoNomina[]) {
@@ -96,10 +191,12 @@ const claveAuditoria = (n: { anio: number; mes: number }) => `${n.anio}-${String
 export async function generarNomina(anio: number, mes: number, origen: Nomina['origen'] = 'sistema'): Promise<number> {
   if (!Number.isInteger(anio) || !Number.isInteger(mes) || mes < 1 || mes > 12) throw new ErrorNegocio('Elige un mes válido.')
   if (await buscarNominaMes(anio, mes)) throw new ErrorNegocio(`Ya existe la nómina de ${nombreMes(anio, mes)}.`)
-  const filas = await calcularMes(anio, mes, new Map())
+  // En junio y diciembre se propone pagar la prima del semestre con la nómina.
+  const incluyePrima = mes === 6 || mes === 12
+  const filas = await calcularMes(anio, mes, new Map(), null, incluyePrima)
   if (!filas.length) throw new ErrorNegocio(`No hay contratos vigentes en ${nombreMes(anio, mes)}.`)
   return enTransaccion(async () => {
-    const id = await insertarNomina(anio, mes, origen)
+    const id = await insertarNomina(anio, mes, origen, fechasPagoSugeridas(anio, mes), incluyePrima)
     await guardarCalculo(id, filas)
     await registrarAuditoria({ modulo: 'nomina', accion: 'generar', entidad: 'nomina', entidadId: claveAuditoria({ anio, mes }), detalle: { nominaId: id, empleados: filas.length } })
     return id
@@ -118,9 +215,61 @@ export async function recalcularNomina(id: number, diasLaborados: Record<number,
   const previos = await empleadosDeNomina(id)
   const dias = new Map<number, number | null>(previos.map((p) => [p.contratoId, p.diasLaborados]))
   for (const [contratoId, valor] of Object.entries(diasLaborados)) dias.set(Number(contratoId), valor)
-  const filas = await calcularMes(n.anio, n.mes, dias)
+  const primeraFija = n.primeraPagada ? new Map(previos.map((p) => [p.contratoId, { pago: p.pagoPrimeraQuincena, auxilio: p.auxilioPrimeraQuincena }])) : null
+  const filas = await calcularMes(n.anio, n.mes, dias, primeraFija, n.incluyePrima)
   await enTransaccion(() => guardarCalculo(id, filas))
   return filas
+}
+
+/** Incluye (o quita) la prima del semestre en la nómina de junio o diciembre y la recalcula. */
+export async function incluirPrima(id: number, incluir: boolean) {
+  const n = await nominaEnBorrador(id)
+  if (n.mes !== 6 && n.mes !== 12) throw new ErrorNegocio('La prima se paga con la nómina de junio o de diciembre.')
+  if (n.incluyePrima === incluir) return
+  await actualizarPagos(id, { incluyePrima: incluir })
+  const filas = await recalcularNomina(id)
+  await registrarAuditoria({
+    modulo: 'nomina',
+    accion: 'editar',
+    entidad: 'nomina',
+    entidadId: claveAuditoria(n),
+    detalle: { nominaId: id, incluyePrima: incluir, totalPrima: filas.reduce((s, f) => s + (f.prima?.valor ?? 0), 0) },
+  })
+}
+
+/**
+ * Marca (o desmarca) la primera quincena como pagada. Marcada, su valor queda
+ * fijo: si luego cambian las novedades, la diferencia se ajusta en la segunda.
+ */
+export async function marcarPrimeraPagada(id: number, pagada: boolean) {
+  const n = await nominaEnBorrador(id)
+  if (n.primeraPagada === pagada) return
+  const filas = await empleadosDeNomina(id)
+  if (pagada && filas.some((f) => f.error)) throw new ErrorNegocio('Hay empleados con datos por completar: corrígelos y recalcula antes de marcar la quincena como pagada.')
+  await enTransaccion(async () => {
+    await actualizarPagos(id, { primeraPagada: pagada })
+    await registrarAuditoria({
+      modulo: 'nomina',
+      accion: 'editar',
+      entidad: 'nomina',
+      entidadId: claveAuditoria(n),
+      detalle: { nominaId: id, primeraQuincenaPagada: pagada, total: filas.reduce((s, f) => s + f.pagoPrimeraQuincena, 0) },
+    })
+  })
+}
+
+/** Cambia la fecha de pago que se imprime en los recibos (también con la nómina cerrada: no altera el cálculo). */
+export async function cambiarFechaPago(id: number, quincena: Quincena, fecha: string) {
+  const n = await obtenerNomina(id)
+  if (!n) throw new ErrorNegocio('La nómina no existe.')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new ErrorNegocio('Indica una fecha de pago válida.')
+  const anterior = fechaPago(n, quincena)
+  if (anterior === fecha) return
+  await enTransaccion(async () => {
+    await actualizarPagos(id, quincena === 'primera' ? { fechaPagoPrimera: fecha } : { fechaPagoSegunda: fecha })
+    if (quincena === 'segunda') await fijarFechaPagosDeNomina(id, fecha)
+    await registrarAuditoria({ modulo: 'nomina', accion: 'editar', entidad: 'nomina', entidadId: claveAuditoria(n), detalle: { nominaId: id, quincena, fechaPago: fecha, anterior } })
+  })
 }
 
 /**
@@ -143,6 +292,22 @@ export async function cerrarNomina(id: number, usuarioId: number | null) {
 
   await enTransaccion(async () => {
     await fijarEstado(id, 'cerrada', usuarioId)
+    // La prima queda registrada como pagada: las liquidaciones del semestre la descuentan.
+    for (const f of filas)
+      if (f.prima)
+        await insertarPago({
+          contratoId: f.contratoId,
+          concepto: 'prima',
+          desde: f.prima.desde,
+          hasta: f.prima.hasta,
+          valor: f.prima.valor,
+          dias: null,
+          fechaPago: fechaPago(n, 'segunda'),
+          origen: 'nomina',
+          liquidacionId: null,
+          nominaId: id,
+          nota: `Nómina de ${nombreMes(n.anio, n.mes)}`,
+        })
     await registrarAuditoria({
       modulo: 'nomina',
       accion: 'cerrar',
@@ -159,6 +324,7 @@ export async function reabrirNomina(id: number) {
   if (n.estado !== 'cerrada') throw new ErrorNegocio('La nómina no está cerrada.')
   await enTransaccion(async () => {
     await fijarEstado(id, 'borrador', null)
+    await borrarPagosDeNomina(id)
     await registrarAuditoria({ modulo: 'nomina', accion: 'reabrir', entidad: 'nomina', entidadId: claveAuditoria(n), detalle: { nominaId: id } })
   })
 }

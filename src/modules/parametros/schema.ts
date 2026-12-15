@@ -27,6 +27,8 @@ export const empresa = sqliteTable('empresa', {
   direccion: text('direccion'),
   telefono: text('telefono'),
   correo: text('correo'),
+  /** Si el auxilio de transporte se reparte entre las dos quincenas (true) o se paga todo en la segunda. */
+  auxilioPrimeraQuincena: integer('auxilio_primera_quincena', { mode: 'boolean' }).notNull().default(true),
   actualizadoEn: text('actualizado_en').notNull(),
 })
 

@@ -16,11 +16,28 @@ export async function buscarNominaMes(anio: number, mes: number): Promise<Nomina
   return (await db.select().from(nominas).where(and(eq(nominas.anio, anio), eq(nominas.mes, mes))).get()) ?? null
 }
 
-export async function insertarNomina(anio: number, mes: number, origen: Nomina['origen']): Promise<number> {
+export async function insertarNomina(
+  anio: number,
+  mes: number,
+  origen: Nomina['origen'],
+  fechas: { primera: string; segunda: string },
+  incluyePrima = false,
+): Promise<number> {
   const ahora = ahoraIso()
   const [fila] = await db
     .insert(nominas)
-    .values({ anio, mes, estado: 'borrador', origen, calculadaEn: ahora, creadoEn: ahora, actualizadoEn: ahora })
+    .values({
+      anio,
+      mes,
+      estado: 'borrador',
+      origen,
+      fechaPagoPrimera: fechas.primera,
+      fechaPagoSegunda: fechas.segunda,
+      incluyePrima,
+      calculadaEn: ahora,
+      creadoEn: ahora,
+      actualizadoEn: ahora,
+    })
     .returning({ id: nominas.id })
   return fila!.id
 }
@@ -36,6 +53,10 @@ export async function fijarEstado(id: number, estado: EstadoNomina, usuarioId: n
       actualizadoEn: ahora,
     })
     .where(eq(nominas.id, id))
+}
+
+export async function actualizarPagos(id: number, cambios: Partial<Pick<Nomina, 'fechaPagoPrimera' | 'fechaPagoSegunda' | 'primeraPagada' | 'incluyePrima'>>) {
+  await db.update(nominas).set({ ...cambios, actualizadoEn: ahoraIso() }).where(eq(nominas.id, id))
 }
 
 export async function marcarCalculada(id: number) {
@@ -64,6 +85,9 @@ export interface FilaEmpleadoNomina {
   diasLaborados: number | null
   resultado: ResultadoNomina | null
   pagoPrimeraQuincena: number
+  auxilioPrimeraQuincena: number
+  /** Prima del semestre incluida en esta nómina (junio o diciembre). */
+  prima: { valor: number; desde: string; hasta: string } | null
   error: string | null
 }
 
@@ -90,6 +114,7 @@ export async function insertarEmpleadoNomina(nominaId: number, f: FilaEmpleadoNo
       aportesEmpleador: r?.totales.aportesEmpleador ?? 0,
       provisiones: r?.totales.provisiones ?? 0,
       pagoPrimeraQuincena: f.pagoPrimeraQuincena,
+      auxilioPrimeraQuincena: f.auxilioPrimeraQuincena,
       avisos: r?.avisos ?? [],
       error: f.error,
     })

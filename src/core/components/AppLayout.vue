@@ -23,6 +23,26 @@ const opcionesMas = computed(() => opcionesMenu.value.filter((o) => !opcionesBar
 const enMas = computed(() => opcionesMas.value.some((o) => o.ruta === rutaMenuActiva.value))
 
 const titulo = computed(() => route.meta.titulo ?? 'MicroEmpresa')
+
+/** Las pantallas que no son una opción del menú (detalles, formularios) muestran "volver". */
+const esPantallaDeMenu = computed(() => menuPrincipal.some((o) => o.ruta === route.path))
+
+/** Pantalla padre: la ruta sin su último tramo que exista (p. ej. /nomina/3/empleado/4 → /nomina/3). */
+function rutaPadre(): string {
+  const tramos = route.path.split('/').filter(Boolean)
+  while (tramos.length) {
+    tramos.pop()
+    const ruta = `/${tramos.join('/')}`
+    if (router.resolve(ruta).matched.length) return ruta
+  }
+  return '/'
+}
+
+function volver() {
+  // Si se llegó desde otra pantalla de la app, se vuelve a ella (conserva filtros y quincena); si no, al padre.
+  if (window.history.state?.back) router.back()
+  else router.replace(rutaPadre())
+}
 const esOscuro = computed(() => tema.global.current.value.dark)
 
 /** Ruta del menú activa: la opción cuyo prefijo coincide con la ruta actual. */
@@ -68,7 +88,7 @@ function cambiarTema() {
   <v-app-bar color="primary" flat density="comfortable">
     <template #prepend>
       <v-app-bar-nav-icon v-if="!mobile" @click="menuAbierto = !menuAbierto" />
-      <v-btn v-else-if="route.path !== '/'" icon="mdi-arrow-left" @click="$router.back()" />
+      <v-btn v-if="mobile ? route.path !== '/' : !esPantallaDeMenu" icon="mdi-arrow-left" title="Volver" @click="volver" />
     </template>
     <v-app-bar-title>{{ titulo }}</v-app-bar-title>
     <template #append>

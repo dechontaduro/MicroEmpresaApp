@@ -1,5 +1,6 @@
 import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { contratos } from '../contratacion/schema'
+import { nominas } from '../nomina/schema'
 import type { ConceptoLiquidacion, ConceptoPago, GrupoLiquidacion } from '../../core/nomina-engine/liquidar'
 
 export const TIPOS_LIQUIDACION = ['anual', 'parcial', 'final_retiro'] as const
@@ -92,8 +93,10 @@ export const pagosPrestaciones = sqliteTable(
     /** Solo vacaciones: días pagados. */
     dias: real('dias'),
     fechaPago: text('fecha_pago'),
-    origen: text('origen', { enum: ['liquidacion', 'manual'] }).notNull(),
+    origen: text('origen', { enum: ['liquidacion', 'manual', 'nomina'] }).notNull(),
     liquidacionId: integer('liquidacion_id').references(() => liquidaciones.id, { onDelete: 'cascade' }),
+    /** Prima pagada con la nómina de junio o diciembre: se registra al cerrarla y se quita al reabrirla. */
+    nominaId: integer('nomina_id').references(() => nominas.id, { onDelete: 'cascade' }),
     nota: text('nota'),
     creadoEn: text('creado_en').notNull(),
   },

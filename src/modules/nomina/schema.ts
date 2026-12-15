@@ -21,6 +21,17 @@ export const nominas = sqliteTable(
     cerradaPor: integer('cerrada_por'),
     /** Última vez que se calculó con el motor. */
     calculadaEn: text('calculada_en').notNull(),
+    /**
+     * Fechas de pago que se imprimen en los recibos. Se proponen al generar
+     * (el 15 y el último día del mes) y se pueden cambiar.
+     * La segunda es también la fecha del pago mensual.
+     */
+    fechaPagoPrimera: text('fecha_pago_primera'),
+    fechaPagoSegunda: text('fecha_pago_segunda'),
+    /** La primera quincena ya se pagó: su valor no cambia al recalcular. */
+    primeraPagada: integer('primera_pagada', { mode: 'boolean' }).notNull().default(false),
+    /** Junio y diciembre: la prima de servicios del semestre se paga con esta nómina (en la segunda quincena). */
+    incluyePrima: integer('incluye_prima', { mode: 'boolean' }).notNull().default(false),
     creadoEn: text('creado_en').notNull(),
     actualizadoEn: text('actualizado_en').notNull(),
   },
@@ -60,6 +71,8 @@ export const nominaEmpleados = sqliteTable(
     provisiones: integer('provisiones').notNull().default(0),
     /** Pago de la primera quincena (0 si se paga mensual); la segunda es neto − esta. */
     pagoPrimeraQuincena: integer('pago_primera_quincena').notNull().default(0),
+    /** Parte del pago de la primera quincena que es auxilio de transporte (el resto es salario). */
+    auxilioPrimeraQuincena: integer('auxilio_primera_quincena').notNull().default(0),
     avisos: text('avisos', { mode: 'json' }).$type<string[]>().notNull(),
     /** Si el cálculo falló (p. ej. faltan los días trabajados), el motivo. */
     error: text('error'),

@@ -14,7 +14,9 @@ const contratacion = await import('@/modules/contratacion/servicio')
 const novedades = await import('@/modules/novedades/servicio')
 const nomina = await import('@/modules/nomina/servicio')
 const repoNomina = await import('@/modules/nomina/repository')
-const { guardarParametros, plantillaNuevoAnio } = await import('@/modules/parametros/repository')
+const liquidaciones = await import('@/modules/liquidaciones/servicio')
+const repoLiquidaciones = await import('@/modules/liquidaciones/repository')
+const { guardarEmpresa, guardarParametros, plantillaNuevoAnio } = await import('@/modules/parametros/repository')
 
 function empleado(documento: string, nombres = 'Ana'): DatosEmpleado {
   return {
@@ -174,5 +176,141 @@ describe('novedades', () => {
     const id = await novedades.crearNovedad({ contratoId: contratoAna, tipo: 'licencia_remunerada', fechaInicio: '2025-06-02', fechaFin: '2025-06-02', diasPrevios: 5, nota: ' ' })
     const { obtenerNovedad } = await import('@/modules/novedades/repository')
     expect(await obtenerNovedad(id)).toMatchObject({ diasPrevios: null, nota: null })
+  })
+})
+
+describe('pagos por quincena', () => {
+  it('propone las fechas de pago y deja cambiarlas, aun con la nómina cerrada', async () => {
+    const id = await nomina.generarNomina(2025, 2)
+    expect(await repoNomina.obtenerNomina(id)).toMatchObject({ fechaPagoPrimera: '2025-02-15', fechaPagoSegunda: '2025-02-28', primeraPagada: false })
+    await nomina.cerrarNomina(id, null)
+    await nomina.cambiarFechaPago(id, 'segunda', '2025-03-01')
+    await expect(nomina.cambiarFechaPago(id, 'primera', '15/02/2025')).rejects.toThrow(/fecha de pago válida/)
+    const n = (await repoNomina.obtenerNomina(id))!
+    expect(nomina.fechaPago(n, 'segunda')).toBe('2025-03-01')
+    expect(nomina.fechaPago({ ...n, fechaPagoPrimera: null }, 'primera')).toBe('2025-02-15')
+  })
+
+  it('con la primera quincena pagada, su valor queda fijo y la diferencia va a la segunda', async () => {
+    const { contratoId } = await contratacion.incorporarEmpleado(empleado('3003', 'Caro'), {
+      condiciones: condiciones({ periodicidadPago: 'quincenal' }),
+      salarioInicial: 1_423_500,
+    })
+    const id = await nomina.generarNomina(2025, 3)
+    let caro = (await repoNomina.obtenerEmpleadoNomina(id, contratoId))!
+    // Mitad de salario y auxilio: (1.423.500 + 200.000) / 2
+    expect(caro.pagoPrimeraQuincena).toBe(811_750)
+    expect(caro.auxilioPrimeraQuincena).toBe(100_000)
+
+    await nomina.marcarPrimeraPagada(id, true)
+    // Una incapacidad registrada después baja el neto, pero lo pagado no cambia.
+    await novedades.crearNovedad({ contratoId, tipo: 'incapacidad_general', fechaInicio: '2025-03-03', fechaFin: '2025-03-07', diasPrevios: null, nota: null })
+    await nomina.recalcularNomina(id)
+    caro = (await repoNomina.obtenerEmpleadoNomina(id, contratoId))!
+    expect(caro.pagoPrimeraQuincena).toBe(811_750)
+    expect(caro.neto).toBeLessThan(1_509_620)
+
+    // Desmarcada, se vuelve a calcular.
+    await nomina.marcarPrimeraPagada(id, false)
+    await nomina.recalcularNomina(id)
+    caro = (await repoNomina.obtenerEmpleadoNomina(id, contratoId))!
+    expect(caro.pagoPrimeraQuincena).toBeLessThan(811_750)
+  })
+
+  it('si la empresa paga el auxilio en la segunda quincena, la primera es solo media quincena de salario', async () => {
+    await guardarEmpresa({ nombre: 'Prueba', tipoDocumento: 'NIT', documento: '900', tipoPersona: 'natural', direccion: null, telefono: null, correo: null, auxilioPrimeraQuincena: false })
+    const { contratoId } = await contratacion.incorporarEmpleado(empleado('5005', 'Eva'), {
+      condiciones: condiciones({ periodicidadPago: 'quincenal' }),
+      salarioInicial: 1_423_500,
+    })
+    const id = await nomina.generarNomina(2025, 3)
+    const eva = (await repoNomina.obtenerEmpleadoNomina(id, contratoId))!
+    expect(eva.pagoPrimeraQuincena).toBe(711_750)
+    expect(eva.auxilioPrimeraQuincena).toBe(0)
+    // La segunda recibe todo el auxilio: neto − salario de la primera.
+    expect(nomina.montoQuincena(eva, 'segunda')).toBe(eva.neto - 711_750)
+  })
+
+  it('avisa si lo pagado en la primera supera el neto del mes', async () => {
+    const { contratoId } = await contratacion.incorporarEmpleado(empleado('4004', 'Dani'), {
+      condiciones: condiciones({ periodicidadPago: 'quincenal' }),
+      salarioInicial: 1_423_500,
+    })
+    const id = await nomina.generarNomina(2025, 3)
+    await nomina.marcarPrimeraPagada(id, true)
+    await novedades.crearNovedad({ contratoId, tipo: 'licencia_no_remunerada', fechaInicio: '2025-03-10', fechaFin: '2025-03-31', diasPrevios: null, nota: null })
+    await nomina.recalcularNomina(id)
+    const dani = (await repoNomina.obtenerEmpleadoNomina(id, contratoId))!
+    expect(dani.neto).toBeLessThan(dani.pagoPrimeraQuincena)
+    expect(dani.avisos.join(' ')).toMatch(/segunda quincena queda en negativo/)
+  })
+})
+
+describe('prima en la nómina de junio y diciembre', () => {
+  // Ana: desde el 1 ene 2025, salario mínimo 1.423.500 + auxilio 200.000.
+  // Prima del 1.er semestre: 1.623.500 × 180 / 360 = 811.750.
+  it('la nómina de junio incluye la prima como devengo, sin cambiar los aportes', async () => {
+    const id = await nomina.generarNomina(2025, 6)
+    expect((await repoNomina.obtenerNomina(id))!.incluyePrima).toBe(true)
+    const ana = (await repoNomina.obtenerEmpleadoNomina(id, contratoAna))!
+    const lineas = await repoNomina.lineasDeEmpleados([ana.id])
+    const prima = lineas.find((l) => l.tipo === 'devengo' && l.concepto === 'prima')!
+    expect(prima.valor).toBe(811_750)
+    expect(ana).toMatchObject({ devengado: 1_623_500 + 811_750, neto: 1_509_620 + 811_750, aportesEmpleador: 235_420 })
+
+    await nomina.incluirPrima(id, false)
+    const sinPrima = (await repoNomina.obtenerEmpleadoNomina(id, contratoAna))!
+    expect(sinPrima).toMatchObject({ devengado: 1_623_500, neto: 1_509_620, aportesEmpleador: 235_420 })
+    // En otros meses no aplica.
+    const marzo = await nomina.generarNomina(2025, 3)
+    await expect(nomina.incluirPrima(marzo, true)).rejects.toThrow(/junio o de diciembre/)
+  })
+
+  it('al cerrar queda registrada como pagada; al reabrir se quita', async () => {
+    const id = await nomina.generarNomina(2025, 6)
+    await nomina.cerrarNomina(id, null)
+    const pagos = await repoLiquidaciones.pagosDeContrato(contratoAna)
+    expect(pagos).toMatchObject([{ concepto: 'prima', origen: 'nomina', nominaId: id, desde: '2025-01-01', hasta: '2025-06-30', valor: 811_750, fechaPago: '2025-06-30' }])
+
+    // Una liquidación del semestre ya no la vuelve a pagar.
+    const sim = await liquidaciones.simularLiquidacion({ contratoId: contratoAna, tipo: 'parcial', desde: '2025-01-01', hasta: '2025-06-30', incluir: ['prima'] })
+    expect(sim.resultado.lineas.find((l) => l.concepto === 'prima')!.valor).toBe(0)
+    await expect(liquidaciones.eliminarPago(pagos[0]!.id)).rejects.toThrow(/reabrir esa nómina/)
+
+    await nomina.cambiarFechaPago(id, 'segunda', '2025-06-27')
+    expect((await repoLiquidaciones.pagosDeContrato(contratoAna))[0]!.fechaPago).toBe('2025-06-27')
+
+    await nomina.reabrirNomina(id)
+    expect(await repoLiquidaciones.pagosDeContrato(contratoAna)).toHaveLength(0)
+  })
+
+  it('descuenta la prima que ya se pagó del semestre', async () => {
+    await liquidaciones.registrarPago({ contratoId: contratoAna, concepto: 'prima', desde: '2025-01-01', hasta: '2025-06-30', valor: 300_000, dias: null, fechaPago: '2025-06-10', nota: null })
+    const id = await nomina.generarNomina(2025, 6)
+    const ana = (await repoNomina.obtenerEmpleadoNomina(id, contratoAna))!
+    const prima = (await repoNomina.lineasDeEmpleados([ana.id])).find((l) => l.tipo === 'devengo' && l.concepto === 'prima')!
+    expect(prima.valor).toBe(511_750)
+    expect(prima.explicacion).toMatch(/300\.000 ya pagado/)
+
+    // Si ya se pagó toda, no hay línea de prima y queda un aviso.
+    await liquidaciones.registrarPago({ contratoId: contratoAna, concepto: 'prima', desde: '2025-01-01', hasta: '2025-06-30', valor: 511_750, dias: null, fechaPago: '2025-06-12', nota: null })
+    await nomina.recalcularNomina(id)
+    const despues = (await repoNomina.obtenerEmpleadoNomina(id, contratoAna))!
+    expect((await repoNomina.lineasDeEmpleados([despues.id])).some((l) => l.tipo === 'devengo' && l.concepto === 'prima')).toBe(false)
+    expect(despues.avisos.join(' ')).toMatch(/ya estaba pagada \(\$\s?811\.750\)/)
+  })
+
+  it('quien ingresó en el semestre recibe la proporción', async () => {
+    const { contratoId } = await contratacion.incorporarEmpleado(empleado('6006', 'Fer'), {
+      condiciones: condiciones({ fechaIngreso: '2025-04-01', periodicidadPago: 'quincenal' }),
+      salarioInicial: 1_423_500,
+    })
+    const id = await nomina.generarNomina(2025, 6)
+    const fer = (await repoNomina.obtenerEmpleadoNomina(id, contratoId))!
+    // 1.623.500 × 90 / 360 = 405.875, en la segunda quincena.
+    const prima = (await repoNomina.lineasDeEmpleados([fer.id])).find((l) => l.tipo === 'devengo' && l.concepto === 'prima')!
+    expect(prima.valor).toBe(405_875)
+    expect(nomina.montoQuincena(fer, 'segunda')).toBe(fer.neto - fer.pagoPrimeraQuincena)
+    expect(fer.pagoPrimeraQuincena).toBe(811_750)
   })
 })

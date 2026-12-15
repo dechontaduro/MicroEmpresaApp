@@ -197,7 +197,7 @@ export async function guardarLiquidacion(
     )
     if (estado === 'oficial')
       for (const p of resultado.pagos)
-        await insertarPago({ contratoId: c.id, concepto: p.concepto, desde: p.desde, hasta: p.hasta, valor: p.valor, dias: p.dias ?? null, fechaPago: null, origen: 'liquidacion', liquidacionId: id, nota: null })
+        await insertarPago({ contratoId: c.id, concepto: p.concepto, desde: p.desde, hasta: p.hasta, valor: p.valor, dias: p.dias ?? null, fechaPago: null, origen: 'liquidacion', liquidacionId: id, nominaId: null, nota: null })
     await registrarAuditoria({
       modulo: 'liquidaciones',
       accion: estado === 'oficial' ? 'oficializar' : 'simular',
@@ -245,7 +245,7 @@ export async function registrarPago(d: DatosPago): Promise<number> {
     !d.fechaPago || FECHA.test(d.fechaPago) ? null : 'La fecha de pago no es válida.',
   ])
   return enTransaccion(async () => {
-    const id = await insertarPago({ ...d, dias: d.concepto === 'vacaciones' ? d.dias : null, nota: d.nota?.trim() || null, origen: 'manual', liquidacionId: null })
+    const id = await insertarPago({ ...d, dias: d.concepto === 'vacaciones' ? d.dias : null, nota: d.nota?.trim() || null, origen: 'manual', liquidacionId: null, nominaId: null })
     await registrarAuditoria({ modulo: 'liquidaciones', accion: 'registrar_pago', entidad: 'contrato', entidadId: c.id, detalle: { pagoId: id, concepto: d.concepto, desde: d.desde, hasta: d.hasta, valor: d.valor } })
     return id
   })
@@ -254,9 +254,72 @@ export async function registrarPago(d: DatosPago): Promise<number> {
 export async function eliminarPago(id: number) {
   const p = await obtenerPago(id)
   if (!p) throw new ErrorNegocio('El pago no existe.')
-  if (p.origen !== 'manual') throw new ErrorNegocio('Este pago lo registró una liquidación oficial: se quita al volver a liquidar.')
+  if (p.origen === 'liquidacion') throw new ErrorNegocio('Este pago lo registró una liquidación oficial: se quita al volver a liquidar.')
+  if (p.origen === 'nomina') throw new ErrorNegocio('Esta prima se pagó con una nómina: se quita al reabrir esa nómina.')
   await enTransaccion(async () => {
     await borrarPago(id)
     await registrarAuditoria({ modulo: 'liquidaciones', accion: 'eliminar_pago', entidad: 'contrato', entidadId: p.contratoId, detalle: { pagoId: id, concepto: p.concepto, valor: p.valor } })
   })
+}
+
+// --- Prima pagada con la nómina de junio o diciembre
+
+/** Semestre que se paga con la nómina de junio (1.er semestre) o de diciembre (2.º), recortado a las fechas del contrato. */
+export function rangoPrimaSemestre(
+  c: Pick<ContratoConSalarios, 'fechaIngreso' | 'fechaRetiro'>,
+  anio: number,
+  mes: number,
+): { desde: string; hasta: string } | null {
+  if (mes !== 6 && mes !== 12) return null
+  const inicio = mes === 6 ? `${anio}-01-01` : `${anio}-07-01`
+  const fin = mes === 6 ? `${anio}-06-30` : `${anio}-12-31`
+  const desde = c.fechaIngreso > inicio ? c.fechaIngreso : inicio
+  const hasta = c.fechaRetiro && c.fechaRetiro < fin ? c.fechaRetiro : fin
+  return desde <= hasta ? { desde, hasta } : null
+}
+
+export interface PrimaNomina {
+  valor: number
+  dias: number
+  base: number
+  explicacion: string
+  desde: string
+  hasta: string
+  /** Lo que ya se había pagado del semestre y se descontó. */
+  yaPagado: number
+  avisos: string[]
+}
+
+/**
+ * Prima del semestre para pagarla con la nómina de junio o diciembre: lo
+ * causado menos lo que ya se pagó (liquidaciones y pagos registrados).
+ * `diasDelMes` son los días de la jornada por días del mes de la nómina, que
+ * aún no están guardados. Lanza ErrorNomina si faltan datos (p. ej. días de
+ * un mes anterior sin nómina).
+ */
+export async function primaParaNomina(
+  c: ContratoConSalarios,
+  anio: number,
+  mes: number,
+  parametros: ParametrosNomina,
+  diasDelMes: number | null,
+): Promise<PrimaNomina | null> {
+  const rango = rangoPrimaSemestre(c, anio, mes)
+  if (!rango) return null
+  const [novedades, pagos, dias] = await Promise.all([novedadesDeContrato(c.id), pagosParaDescontar(c.id, null), diasLaboradosEnNominas(c.id)])
+  if (diasDelMes !== null) dias[`${anio}-${String(mes).padStart(2, '0')}`] = diasDelMes
+  const r = calcularLiquidacion({
+    contrato: c,
+    desde: rango.desde,
+    hasta: rango.hasta,
+    parametros: { [anio]: parametros },
+    novedades: novedades.map((n): NovedadNomina => ({ tipo: n.tipo, fechaInicio: n.fechaInicio, fechaFin: n.fechaFin, diasPrevios: n.diasPrevios ?? undefined })),
+    diasLaboradosPorMes: dias,
+    pagos,
+    incluir: ['prima'],
+    salarioDesde: null,
+  })
+  const linea = r.lineas.find((l) => l.concepto === 'prima')
+  if (!linea) return null
+  return { valor: linea.valor, dias: linea.dias ?? 0, base: linea.base ?? 0, explicacion: linea.explicacion, ...rango, yaPagado: linea.descontado ?? 0, avisos: r.avisos }
 }

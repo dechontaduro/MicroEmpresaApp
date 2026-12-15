@@ -5,12 +5,12 @@ import { useNotificacion } from '@/core/composables/useNotificacion'
 import SelectorMes from '@/core/components/SelectorMes.vue'
 import { formatearPesos } from '@/core/utils/dinero'
 import { mensajeError } from '@/core/utils/errores'
-import { hoyIso } from '@/core/utils/fechas'
+import { formatearFecha, hoyIso } from '@/core/utils/fechas'
 import { useAuthStore } from '@/modules/auth/store'
 import { nombreMes } from '../cierres'
 import { listarNominas, totalesPorNomina, type TotalesNominaMes } from '../repository'
 import type { Nomina } from '../schema'
-import { generarNomina } from '../servicio'
+import { fechasPagoSugeridas, generarNomina, type Quincena } from '../servicio'
 
 const router = useRouter()
 const { notificar } = useNotificacion()
@@ -22,6 +22,7 @@ const cargando = ref(true)
 const dialogo = ref(false)
 const mesNuevo = ref({ anio: 0, mes: 0 })
 const historico = ref(false)
+const pago = ref<Quincena>('primera')
 const generando = ref(false)
 const error = ref('')
 
@@ -31,15 +32,17 @@ onMounted(async () => {
 })
 
 const totalDe = (id: number) => totales.value.find((t) => t.nominaId === id)
-const yaExiste = computed(() => nominas.value.some((n) => n.anio === mesNuevo.value.anio && n.mes === mesNuevo.value.mes))
+const existente = computed(() => nominas.value.find((n) => n.anio === mesNuevo.value.anio && n.mes === mesNuevo.value.mes) ?? null)
+const fechaPropuesta = computed(() => {
+  const f = fechasPagoSugeridas(mesNuevo.value.anio, mesNuevo.value.mes)
+  return formatearFecha(pago.value === 'primera' ? f.primera : f.segunda)
+})
 
 function abrirNueva() {
-  // Sugiere el mes siguiente a la última nómina, o el mes actual.
-  const ultima = nominas.value[0]
+  // Sugiere el mes actual y la quincena según el día (hasta el 15, la primera).
   const hoy = hoyIso()
-  mesNuevo.value = ultima
-    ? { anio: ultima.mes === 12 ? ultima.anio + 1 : ultima.anio, mes: ultima.mes === 12 ? 1 : ultima.mes + 1 }
-    : { anio: Number(hoy.slice(0, 4)), mes: Number(hoy.slice(5, 7)) }
+  mesNuevo.value = { anio: Number(hoy.slice(0, 4)), mes: Number(hoy.slice(5, 7)) }
+  pago.value = Number(hoy.slice(8, 10)) <= 15 ? 'primera' : 'segunda'
   historico.value = false
   error.value = ''
   dialogo.value = true
@@ -49,9 +52,10 @@ async function generar() {
   error.value = ''
   generando.value = true
   try {
+    if (existente.value) return router.push(`/nomina/${existente.value.id}?pago=${pago.value}`)
     const id = await generarNomina(mesNuevo.value.anio, mesNuevo.value.mes, historico.value ? 'historico' : 'sistema')
     notificar('Borrador generado')
-    router.push(`/nomina/${id}`)
+    router.push(`/nomina/${id}?pago=${pago.value}`)
   } catch (e) {
     error.value = mensajeError(e)
   } finally {
@@ -102,8 +106,17 @@ async function generar() {
       <v-card title="Nueva nómina">
         <v-card-text class="d-flex flex-column ga-3">
           <SelectorMes v-model="mesNuevo" />
-          <v-alert v-if="yaExiste" type="info" variant="tonal" density="compact" text="Ya existe la nómina de este mes." />
+          <div>
+            <div class="text-body-medium mb-1">¿Qué vas a pagar?</div>
+            <v-btn-toggle v-model="pago" mandatory color="primary" variant="outlined" density="comfortable" divided class="w-100">
+              <v-btn value="primera" class="text-none flex-grow-1">1.ª quincena</v-btn>
+              <v-btn value="segunda" class="text-none flex-grow-1">2.ª quincena o mes</v-btn>
+            </v-btn-toggle>
+            <div class="text-body-small text-medium-emphasis mt-1">Fecha de pago propuesta: {{ fechaPropuesta }} (la puedes cambiar después).</div>
+          </div>
+          <v-alert v-if="existente" type="info" variant="tonal" density="compact" text="Ya existe la nómina de este mes: se abrirá para pagar la quincena elegida." />
           <v-switch
+            v-if="!existente"
             v-model="historico"
             color="primary"
             inset
@@ -116,7 +129,7 @@ async function generar() {
         <v-card-actions>
           <v-spacer />
           <v-btn @click="dialogo = false">Cancelar</v-btn>
-          <v-btn color="primary" variant="flat" :loading="generando" :disabled="yaExiste" @click="generar">Generar borrador</v-btn>
+          <v-btn color="primary" variant="flat" :loading="generando" @click="generar">{{ existente ? 'Abrir' : 'Generar borrador' }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

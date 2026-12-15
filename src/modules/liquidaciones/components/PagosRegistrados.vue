@@ -34,7 +34,7 @@ async function cargar() {
 watch(() => props.contratoId, cargar, { immediate: true })
 
 const manuales = computed(() => pagos.value.filter((p) => p.origen === 'manual'))
-const deLiquidaciones = computed(() => pagos.value.filter((p) => p.origen === 'liquidacion'))
+const deLiquidaciones = computed(() => pagos.value.filter((p) => p.origen !== 'manual'))
 
 function abrir() {
   datos.value = vacio()
@@ -87,7 +87,7 @@ const describir = (p: PagoPrestacionRegistro) =>
       <v-list v-else density="compact" lines="two" class="py-0 bg-transparent">
         <v-list-item v-for="p in [...manuales, ...deLiquidaciones]" :key="p.id" class="px-0">
           <v-list-item-title>{{ NOMBRES_PAGO[p.concepto] }} · {{ formatearPesos(p.valor) }}</v-list-item-title>
-          <v-list-item-subtitle>{{ describir(p) }}{{ p.origen === 'liquidacion' ? ' · por liquidación oficial' : '' }}</v-list-item-subtitle>
+          <v-list-item-subtitle>{{ describir(p) }}{{ p.origen === 'liquidacion' ? ' · por liquidación oficial' : p.origen === 'nomina' ? ` · con la ${p.nota?.toLowerCase() ?? 'nómina'}` : '' }}</v-list-item-subtitle>
           <template v-if="puedeEditar && p.origen === 'manual'" #append>
             <v-btn icon="mdi-delete-outline" size="small" variant="text" title="Borrar pago" @click="borrar(p.id)" />
           </template>

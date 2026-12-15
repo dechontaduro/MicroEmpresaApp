@@ -144,6 +144,14 @@ export async function borrarPagosDeLiquidacion(liquidacionId: number) {
   await db.delete(pagosPrestaciones).where(eq(pagosPrestaciones.liquidacionId, liquidacionId))
 }
 
+export async function borrarPagosDeNomina(nominaId: number) {
+  await db.delete(pagosPrestaciones).where(eq(pagosPrestaciones.nominaId, nominaId))
+}
+
+export async function fijarFechaPagosDeNomina(nominaId: number, fechaPago: string) {
+  await db.update(pagosPrestaciones).set({ fechaPago }).where(eq(pagosPrestaciones.nominaId, nominaId))
+}
+
 export async function contarPagosDeContrato(contratoId: number): Promise<number> {
   return (await db.select({ id: pagosPrestaciones.id }).from(pagosPrestaciones).where(eq(pagosPrestaciones.contratoId, contratoId)).all()).length
 }

@@ -9,9 +9,20 @@ import { nombreMes } from '../cierres'
 import { SUBSISTEMAS_PILA } from '../etiquetas'
 import { empleadosDeNomina, lineasDeEmpleados, obtenerNomina } from '../repository'
 import type { Nomina, NominaEmpleado, NominaLinea } from '../schema'
-import { cerrarNomina, eliminarNomina, reabrirNomina, recalcularNomina } from '../servicio'
+import {
+  cambiarFechaPago,
+  cerrarNomina,
+  eliminarNomina,
+  fechaPago,
+  incluirPrima,
+  marcarPrimeraPagada,
+  montoQuincena,
+  reabrirNomina,
+  recalcularNomina,
+  type Quincena,
+} from '../servicio'
 
-const props = defineProps<{ id: number }>()
+const props = defineProps<{ id: number; pago?: Quincena }>()
 const router = useRouter()
 const auth = useAuthStore()
 const { notificar } = useNotificacion()
@@ -25,17 +36,54 @@ const trabajando = ref(false)
 const error = ref('')
 const diasEditados = ref<Record<number, number | null>>({})
 const confirmar = ref<null | 'cerrar' | 'reabrir' | 'eliminar'>(null)
+const pago = ref<Quincena>(props.pago ?? 'segunda')
+const fecha = ref('')
 
 async function cargar() {
   nomina.value = await obtenerNomina(props.id)
   filas.value = nomina.value ? await empleadosDeNomina(props.id) : []
   lineas.value = await lineasDeEmpleados(filas.value.map((f) => f.id))
   diasEditados.value = Object.fromEntries(filas.value.filter((f) => esPorDias(f)).map((f) => [f.contratoId, f.diasLaborados]))
+  if (nomina.value) fecha.value = fechaPago(nomina.value, pagoVisible.value)
   cargando.value = false
 }
 onMounted(cargar)
 
 const borrador = computed(() => nomina.value?.estado === 'borrador')
+const mesDePrima = computed(() => nomina.value?.mes === 6 || nomina.value?.mes === 12)
+const totalPrima = computed(() => lineas.value.filter((l) => l.tipo === 'devengo' && l.concepto === 'prima').reduce((s, l) => s + l.valor, 0))
+const empleadosConPrima = computed(() => new Set(lineas.value.filter((l) => l.tipo === 'devengo' && l.concepto === 'prima').map((l) => l.nominaEmpleadoId)).size)
+
+/** Sin empleados quincenales hay un solo pago: el del mes. */
+const hayQuincenales = computed(() => filas.value.some((f) => f.periodicidadPago === 'quincenal'))
+const pagoVisible = computed<Quincena>(() => (hayQuincenales.value ? pago.value : 'segunda'))
+const totalPago = computed(() => filas.value.reduce((s, f) => s + montoQuincena(f, pagoVisible.value), 0))
+const etiquetaPago = computed(() =>
+  !hayQuincenales.value ? 'Pago del mes' : pagoVisible.value === 'primera' ? '1.ª quincena' : '2.ª quincena y pago mensual',
+)
+
+function cambiarPago(q: Quincena) {
+  pago.value = q
+  if (nomina.value) fecha.value = fechaPago(nomina.value, q)
+  // Se actualiza la dirección sin navegar (navegar volvería a montar la pantalla), para que al volver del recibo se vea la misma quincena.
+  history.replaceState(history.state, '', `#/nomina/${props.id}?pago=${q}`)
+}
+
+async function guardarFecha() {
+  if (!nomina.value || !fecha.value || fecha.value === fechaPago(nomina.value, pagoVisible.value)) return
+  try {
+    await cambiarFechaPago(props.id, pagoVisible.value, fecha.value)
+    nomina.value = await obtenerNomina(props.id)
+    notificar('Fecha de pago actualizada')
+  } catch (e) {
+    error.value = mensajeError(e)
+  }
+}
+
+function etiquetaMonto(f: NominaEmpleado) {
+  if (f.periodicidadPago === 'mensual') return pagoVisible.value === 'primera' ? 'cobra por mes' : 'mes'
+  return pagoVisible.value === 'primera' ? '1.ª quincena' : '2.ª quincena'
+}
 const conError = computed(() => filas.value.filter((f) => f.error))
 const suma = (campo: 'devengado' | 'deducciones' | 'neto' | 'aportesEmpleador' | 'provisiones') => filas.value.reduce((s, f) => s + f[campo], 0)
 const totales = computed(() => [
@@ -148,6 +196,98 @@ const TEXTOS_CONFIRMAR = {
     </v-alert>
 
     <v-card>
+      <v-card-item prepend-icon="mdi-cash-fast" title="Pago">
+        <template v-if="nomina.primeraPagada && hayQuincenales" #append>
+          <v-chip size="small" color="success" variant="tonal" prepend-icon="mdi-check">1.ª quincena pagada</v-chip>
+        </template>
+      </v-card-item>
+      <v-card-text class="pt-0 d-flex flex-column ga-3">
+        <v-btn-toggle
+          v-if="hayQuincenales"
+          :model-value="pagoVisible"
+          mandatory
+          color="primary"
+          variant="outlined"
+          density="comfortable"
+          divided
+          class="w-100"
+          @update:model-value="cambiarPago"
+        >
+          <v-btn value="primera" class="text-none flex-grow-1">1.ª quincena</v-btn>
+          <v-btn value="segunda" class="text-none flex-grow-1">2.ª quincena o mes</v-btn>
+        </v-btn-toggle>
+        <div class="d-flex flex-wrap align-center ga-3">
+          <v-text-field
+            v-model="fecha"
+            label="Fecha de pago"
+            type="date"
+            density="compact"
+            hide-details
+            style="max-width: 190px"
+            :readonly="!puedeEditar"
+            @blur="guardarFecha"
+            @keyup.enter="guardarFecha"
+          />
+          <div class="flex-grow-1 text-right">
+            <div class="text-body-small text-medium-emphasis">Total a pagar · {{ etiquetaPago }}</div>
+            <div class="text-title-large font-weight-bold">{{ formatearPesos(totalPago) }}</div>
+          </div>
+        </div>
+        <div v-if="hayQuincenales && pagoVisible === 'primera'" class="text-body-small text-medium-emphasis">
+          Mitad del salario (y del auxilio, si la empresa lo reparte) de cada empleado quincenal. Las novedades y deducciones se liquidan en la segunda.
+        </div>
+        <div v-if="hayQuincenales && pagoVisible === 'primera' && puedeEditar && borrador">
+          <v-btn
+            v-if="!nomina.primeraPagada"
+            variant="tonal"
+            color="primary"
+            prepend-icon="mdi-check"
+            :loading="trabajando"
+            :disabled="!!conError.length"
+            @click="ejecutar(() => marcarPrimeraPagada(id, true), 'Primera quincena marcada como pagada')"
+          >
+            Marcar como pagada
+          </v-btn>
+          <v-btn v-else variant="text" :loading="trabajando" @click="ejecutar(() => marcarPrimeraPagada(id, false), 'Primera quincena desmarcada')">Desmarcar pagada</v-btn>
+          <div class="text-body-small text-medium-emphasis mt-1">
+            {{ nomina.primeraPagada ? 'Lo pagado no cambia al recalcular: las diferencias se ajustan en la segunda quincena.' : 'Al marcarla, su valor queda fijo aunque luego registres novedades.' }}
+          </div>
+        </div>
+      </v-card-text>
+    </v-card>
+
+    <v-card v-if="mesDePrima">
+      <v-card-item prepend-icon="mdi-gift-outline" :title="`Prima de servicios · ${nomina.mes === 6 ? '1.er' : '2.º'} semestre`">
+        <template v-if="nomina.incluyePrima" #append>
+          <span class="text-title-medium font-weight-bold">{{ formatearPesos(totalPrima) }}</span>
+        </template>
+      </v-card-item>
+      <v-card-text class="pt-0">
+        <v-switch
+          :model-value="nomina.incluyePrima"
+          color="primary"
+          inset
+          hide-details
+          density="compact"
+          label="Pagar la prima con esta nómina"
+          :disabled="!puedeEditar || !borrador || trabajando"
+          @update:model-value="(v) => ejecutar(() => incluirPrima(id, !!v), v ? 'Prima incluida en la nómina' : 'Prima quitada de la nómina')"
+        />
+        <div class="text-body-small text-medium-emphasis mt-1">
+          <template v-if="nomina.incluyePrima && !empleadosConPrima">
+            Nadie recibe prima en esta nómina: ya estaba pagada o no se causó. Revisa los avisos de cada empleado.
+          </template>
+          <template v-else-if="nomina.incluyePrima">
+            {{ empleadosConPrima }} {{ empleadosConPrima === 1 ? 'empleado la recibe' : 'empleados la reciben' }} en el pago {{ hayQuincenales ? 'de la segunda quincena' : 'del mes' }}, y aparece en su comprobante.
+            Se descuenta lo que ya se haya pagado del semestre. No es salario: no cambia los aportes.
+            {{ nomina.estado === 'cerrada' ? 'Quedó registrada como pagada.' : 'Al cerrar la nómina queda registrada como pagada.' }}
+          </template>
+          <template v-else>La prima del semestre se debe pagar a más tardar el {{ nomina.mes === 6 ? '30 de junio' : '20 de diciembre' }}.</template>
+        </div>
+      </v-card-text>
+    </v-card>
+
+    <v-card>
       <v-card-item prepend-icon="mdi-sigma" title="Totales del mes" :subtitle="`${filas.length} empleados`" />
       <v-card-text class="pt-0">
         <div v-for="t in totales" :key="t.etiqueta" class="d-flex justify-space-between py-1" :class="{ 'font-weight-bold': t.destacado }">
@@ -165,7 +305,7 @@ const TEXTOS_CONFIRMAR = {
       <v-list lines="two" class="pt-0">
         <template v-for="(f, i) in filas" :key="f.id">
           <v-divider v-if="i > 0" />
-          <v-list-item :to="f.error ? undefined : `/nomina/${id}/empleado/${f.contratoId}`">
+          <v-list-item :to="f.error ? undefined : `/nomina/${id}/empleado/${f.contratoId}?pago=${pagoVisible}`">
             <v-list-item-title class="font-weight-medium">{{ f.nombre }}</v-list-item-title>
             <v-list-item-subtitle>
               {{ f.cargo }}{{ f.periodicidadPago === 'quincenal' ? ' · quincenal' : '' }}{{ f.dias ? ` · ${f.dias.periodo} días` : '' }}
@@ -186,8 +326,10 @@ const TEXTOS_CONFIRMAR = {
             </div>
             <template #append>
               <div v-if="!f.error" class="text-right">
-                <div class="text-body-medium font-weight-medium">{{ formatearPesos(f.neto) }}</div>
-                <div class="text-body-small text-medium-emphasis">neto</div>
+                <div class="text-body-medium font-weight-medium" :class="{ 'text-medium-emphasis': !montoQuincena(f, pagoVisible), 'text-error': montoQuincena(f, pagoVisible) < 0 }">
+                  {{ formatearPesos(montoQuincena(f, pagoVisible)) }}
+                </div>
+                <div class="text-body-small text-medium-emphasis">{{ etiquetaMonto(f) }}</div>
               </div>
             </template>
           </v-list-item>
