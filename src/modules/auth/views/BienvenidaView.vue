@@ -10,6 +10,8 @@ import CamposEmpresa, { empresaDesdeForm, empresaFormVacia } from '@/modules/par
 import { validarClave, validarNombrePersona, validarNombreUsuario } from '@/modules/usuarios/validaciones'
 import { crearBaseNueva } from '../servicio'
 import { borrarSesionGuardada, useAuthStore } from '../store'
+import { selectorDisponible } from '@/modules/sync/google'
+import { useSyncStore } from '@/modules/sync/store'
 
 const router = useRouter()
 const baseDatos = useBaseDatosStore()
@@ -26,6 +28,7 @@ const verClave = ref(false)
 const trabajando = ref(false)
 const error = ref('')
 const archivo = ref<File | null>(null)
+const sync = useSyncStore()
 
 const reglaNombre = (v: string) => validarNombrePersona(v) ?? true
 const reglaUsuario = (v: string) => validarNombreUsuario(v) ?? true
@@ -49,6 +52,20 @@ async function crear() {
     error.value = mensajeError(e)
   } finally {
     trabajando.value = false
+  }
+}
+
+/** Elige la base en Google Drive (propia o compartida) y la usa en este dispositivo, ya vinculada. */
+async function cargarDeDrive() {
+  error.value = ''
+  try {
+    if (await sync.usarArchivoDeDrive()) {
+      borrarSesionGuardada()
+      location.replace(location.pathname + '#/login')
+      location.reload()
+    }
+  } catch {
+    error.value = sync.error
   }
 }
 
@@ -88,7 +105,7 @@ async function cargarCopia() {
         <v-card link @click="modo = 'copia'">
           <v-card-item prepend-icon="mdi-database-import-outline" append-icon="mdi-chevron-right">
             <v-card-title class="text-wrap">Cargar una base existente</v-card-title>
-            <v-card-subtitle class="text-wrap">Desde una copia (.sqlite3) que te compartieron</v-card-subtitle>
+            <v-card-subtitle class="text-wrap">{{ selectorDisponible ? 'Desde Google Drive o una copia (.sqlite3)' : 'Desde una copia (.sqlite3) que te compartieron' }}</v-card-subtitle>
           </v-card-item>
         </v-card>
       </template>
@@ -148,9 +165,12 @@ async function cargarCopia() {
         </v-card-item>
         <v-card-text class="d-flex flex-column ga-3">
           <p class="text-medium-emphasis">
-            Elige el archivo de copia (.sqlite3). Después ingresa con tu usuario y contraseña de esa base.
-            La carga desde Google Drive llegará con la sincronización.
+            Elige la base en Google Drive o un archivo de copia (.sqlite3). Después ingresa con tu usuario y contraseña de esa base.
           </p>
+          <template v-if="selectorDisponible">
+            <v-btn block variant="outlined" size="large" prepend-icon="mdi-google-drive" :loading="sync.ocupado" @click="cargarDeDrive">Elegir en Google Drive</v-btn>
+            <div class="text-body-small text-medium-emphasis text-center">o desde un archivo</div>
+          </template>
           <v-file-input
             v-model="archivo"
             label="Archivo de copia"

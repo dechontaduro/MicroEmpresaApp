@@ -9,6 +9,7 @@ import { rutasLiquidaciones } from '@/modules/liquidaciones/routes'
 import { rutasNomina } from '@/modules/nomina/routes'
 import { rutasNovedades } from '@/modules/novedades/routes'
 import { rutasParametros } from '@/modules/parametros/routes'
+import { rutasSync } from '@/modules/sync/routes'
 import { rutasUsuarios } from '@/modules/usuarios/routes'
 
 declare module 'vue-router' {
@@ -36,6 +37,7 @@ const rutas: RouteRecordRaw[] = [
   ...rutasLiquidaciones,
   ...rutasParametros,
   ...rutasUsuarios,
+  ...rutasSync,
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 

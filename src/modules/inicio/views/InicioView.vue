@@ -10,6 +10,8 @@ import { useEmpresaStore } from '@/modules/parametros/store'
 import { listarParametros } from '@/modules/parametros/repository'
 import type { ParametrosAnio } from '@/modules/parametros/schema'
 import TotalesNomina from '@/modules/nomina/components/TotalesNomina.vue'
+import { googleConfigurado } from '@/modules/sync/google'
+import { useSyncStore } from '@/modules/sync/store'
 import { nombreMes } from '@/modules/nomina/cierres'
 import { empleadosDeNomina, lineasDeEmpleados, ultimaNominaCalculada } from '@/modules/nomina/repository'
 import type { Nomina, NominaEmpleado, NominaLinea } from '@/modules/nomina/schema'
@@ -19,6 +21,8 @@ const empresaStore = useEmpresaStore()
 const { notificar } = useNotificacion()
 
 const auth = useAuthStore()
+const sync = useSyncStore()
+const verSync = googleConfigurado && auth.puede('sync')
 const parametros = ref<ParametrosAnio[]>([])
 const descargando = ref(false)
 const dialogoCarga = ref(false)
@@ -175,12 +179,20 @@ async function descargar() {
               <span class="text-medium-emphasis">Versión del esquema</span>
               <span class="text-body-small">{{ baseDatos.versionEsquema }}</span>
             </div>
-            <div class="text-body-small text-medium-emphasis mt-2">
-              Mientras llega la sincronización con Google Drive, descarga una copia de vez en cuando.
+            <div v-if="verSync" class="d-flex justify-space-between align-center py-1">
+              <span class="text-medium-emphasis">Google Drive</span>
+              <v-chip :color="!sync.estado ? 'default' : sync.debeRecordar ? 'warning' : 'success'" size="small" variant="tonal">
+                {{ !sync.estado ? 'Sin sincronizar' : sync.dias === 0 ? 'Sincronizada hoy' : `Hace ${sync.dias} ${sync.dias === 1 ? 'día' : 'días'}` }}
+              </v-chip>
+            </div>
+            <div v-if="!verSync" class="text-body-small text-medium-emphasis mt-2">Descarga una copia de vez en cuando.</div>
+            <div v-else-if="sync.debeRecordar" class="text-body-small text-warning mt-2">
+              {{ sync.estado ? 'Hace varios días que no sincronizas con Drive.' : 'Sube la base a Google Drive para tener una copia segura.' }}
             </div>
           </v-card-text>
           <v-card-actions>
-            <v-btn color="primary" prepend-icon="mdi-download" :loading="descargando" @click="descargar">
+            <v-btn v-if="verSync" color="primary" prepend-icon="mdi-google-drive" to="/sincronizacion">Drive</v-btn>
+            <v-btn :color="verSync ? undefined : 'primary'" prepend-icon="mdi-download" :loading="descargando" @click="descargar">
               Descargar copia
             </v-btn>
             <v-btn v-if="auth.usuario?.esAdmin" prepend-icon="mdi-upload" @click="dialogoCarga = true">Cargar copia</v-btn>

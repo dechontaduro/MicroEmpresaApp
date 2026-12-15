@@ -37,6 +37,12 @@ jobs:
       # No se publica si fallan las pruebas o los tipos.
       - run: npm test
       - run: npm run build
+        env:
+          # Configuración de Google Drive (Settings → Secrets and variables → Actions → Variables).
+          # No son secretos: se ven en el código del sitio y se restringen en Google Cloud.
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_API_KEY: ${{ vars.GOOGLE_API_KEY }}
+          VITE_GOOGLE_APP_ID: ${{ vars.GOOGLE_APP_ID }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

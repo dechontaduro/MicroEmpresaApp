@@ -8,6 +8,8 @@ const ACCIONES: Record<string, string> = {
   cambiar_clave: 'Cambió su contraseña',
   crear_base: 'Creó la base de datos',
   cargar_copia: 'Cargó una copia de la base',
+  subir: 'Subió la base a Google Drive',
+  bajar: 'Bajó la base de Google Drive',
   crear: 'Creó',
   editar: 'Editó',
   eliminar: 'Eliminó',
