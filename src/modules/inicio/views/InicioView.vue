@@ -9,6 +9,10 @@ import { formatearPesos } from '@/core/utils/dinero'
 import { useEmpresaStore } from '@/modules/parametros/store'
 import { listarParametros } from '@/modules/parametros/repository'
 import type { ParametrosAnio } from '@/modules/parametros/schema'
+import TotalesNomina from '@/modules/nomina/components/TotalesNomina.vue'
+import { nombreMes } from '@/modules/nomina/cierres'
+import { empleadosDeNomina, lineasDeEmpleados, ultimaNominaCalculada } from '@/modules/nomina/repository'
+import type { Nomina, NominaEmpleado, NominaLinea } from '@/modules/nomina/schema'
 
 const baseDatos = useBaseDatosStore()
 const empresaStore = useEmpresaStore()
@@ -24,9 +28,26 @@ const errorCopia = ref('')
 const anioActual = new Date().getFullYear()
 const parametroActual = computed(() => parametros.value.find((p) => p.anio === anioActual))
 
+/** Totales de la última nómina calculada (solo para quien puede ver la nómina). */
+const ultimaNomina = ref<{ nomina: Nomina; filas: NominaEmpleado[]; lineas: NominaLinea[] } | null>(null)
+
+const mesUltimaNomina = computed(() => {
+  const n = ultimaNomina.value?.nomina
+  if (!n) return ''
+  const texto = nombreMes(n.anio, n.mes)
+  return texto.charAt(0).toUpperCase() + texto.slice(1)
+})
+
 onMounted(async () => {
   await empresaStore.cargar()
   parametros.value = await listarParametros()
+  if (auth.puede('nomina')) {
+    const nomina = await ultimaNominaCalculada()
+    if (nomina) {
+      const filas = await empleadosDeNomina(nomina.id)
+      ultimaNomina.value = { nomina, filas, lineas: await lineasDeEmpleados(filas.map((f) => f.id)) }
+    }
+  }
 })
 
 async function cargarCopia() {
@@ -78,6 +99,25 @@ async function descargar() {
         <v-btn color="primary" variant="flat" to="/parametros/empresa">Configurar</v-btn>
       </template>
     </v-alert>
+
+    <TotalesNomina
+      v-if="ultimaNomina"
+      :filas="ultimaNomina.filas"
+      :lineas="ultimaNomina.lineas"
+      :titulo="mesUltimaNomina"
+      :subtitulo="`Nómina · ${ultimaNomina.filas.length} ${ultimaNomina.filas.length === 1 ? 'empleado' : 'empleados'}`"
+    >
+      <template #append>
+        <v-chip size="small" variant="tonal" :color="ultimaNomina.nomina.estado === 'cerrada' ? 'success' : 'warning'">
+          {{ ultimaNomina.nomina.estado === 'cerrada' ? 'Cerrada' : 'Borrador' }}
+        </v-chip>
+      </template>
+      <template #acciones>
+        <v-card-actions>
+          <v-btn color="primary" :to="`/nomina/${ultimaNomina.nomina.id}`">Ver nómina</v-btn>
+        </v-card-actions>
+      </template>
+    </TotalesNomina>
 
     <v-alert
       v-if="!baseDatos.persistente"

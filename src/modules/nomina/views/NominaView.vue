@@ -10,6 +10,7 @@ import type { PagoPrestacionRegistro } from '@/modules/liquidaciones/schema'
 import { eliminarPago } from '@/modules/liquidaciones/servicio'
 import { formatearFecha } from '@/core/utils/fechas'
 import { nombreMes } from '../cierres'
+import TotalesNomina from '../components/TotalesNomina.vue'
 import { SUBSISTEMAS_PILA } from '../etiquetas'
 import { empleadosDeNomina, lineasDeEmpleados, obtenerNomina } from '../repository'
 import type { Nomina, NominaEmpleado, NominaLinea } from '../schema'
@@ -114,15 +115,6 @@ function etiquetaMonto(f: NominaEmpleado) {
   return pagoVisible.value === 'primera' ? '1.ª quincena' : '2.ª quincena'
 }
 const conError = computed(() => filas.value.filter((f) => f.error))
-const suma = (campo: 'devengado' | 'deducciones' | 'neto' | 'aportesEmpleador' | 'provisiones') => filas.value.reduce((s, f) => s + f[campo], 0)
-const totales = computed(() => [
-  { etiqueta: 'Devengado', valor: suma('devengado') },
-  { etiqueta: 'Deducciones', valor: -suma('deducciones') },
-  { etiqueta: 'Neto a pagar', valor: suma('neto'), destacado: true },
-  { etiqueta: 'Aportes de la empresa', valor: suma('aportesEmpleador') },
-  { etiqueta: 'Provisiones (informativo)', valor: suma('provisiones') },
-  { etiqueta: 'Costo total', valor: suma('devengado') + suma('aportesEmpleador') + suma('provisiones'), destacado: true },
-])
 /** Valor sin el signo $, para que la tabla quepa en el celular. */
 const miles = (v: number) => v.toLocaleString('es-CO')
 
@@ -137,11 +129,6 @@ const pila = computed(() => {
   }).filter((s) => s.total)
   const total = (campo: 'empleados' | 'empresa' | 'total') => filasPila.reduce((t, s) => t + s[campo], 0)
   return { filas: filasPila, empleados: total('empleados'), empresa: total('empresa'), total: total('total') }
-})
-const recobros = computed(() => {
-  const eps = lineas.value.filter((l) => l.pagador === 'eps').reduce((t, l) => t + l.valor, 0)
-  const arl = lineas.value.filter((l) => l.pagador === 'arl').reduce((t, l) => t + l.valor, 0)
-  return { eps, arl }
 })
 
 /** Las filas con días digitados son de jornada por días. */
@@ -393,18 +380,7 @@ const TEXTOS_CONFIRMAR = {
       </v-card-actions>
     </v-card>
 
-    <v-card v-if="esSegunda">
-      <v-card-item prepend-icon="mdi-sigma" title="Totales del mes" :subtitle="`${filas.length} empleados`" />
-      <v-card-text class="pt-0">
-        <div v-for="t in totales" :key="t.etiqueta" class="d-flex justify-space-between py-1" :class="{ 'font-weight-bold': t.destacado }">
-          <span>{{ t.etiqueta }}</span>
-          <span>{{ formatearPesos(t.valor) }}</span>
-        </div>
-        <div v-if="recobros.eps || recobros.arl" class="text-body-small text-medium-emphasis mt-2">
-          Incluye incapacidades o licencias por recobrar: {{ recobros.eps ? `EPS ${formatearPesos(recobros.eps)}` : '' }}{{ recobros.eps && recobros.arl ? ' · ' : '' }}{{ recobros.arl ? `ARL ${formatearPesos(recobros.arl)}` : '' }}.
-        </div>
-      </v-card-text>
-    </v-card>
+    <TotalesNomina v-if="esSegunda" :filas="filas" :lineas="lineas" />
 
     <v-card v-if="esSegunda && pila.filas.length">
       <v-card-item prepend-icon="mdi-bank-transfer" title="Planilla de aportes (PILA)" subtitle="Por subsistema, en pesos" />

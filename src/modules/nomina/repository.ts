@@ -8,6 +8,11 @@ export async function listarNominas(): Promise<Nomina[]> {
   return db.select().from(nominas).orderBy(desc(nominas.anio), desc(nominas.mes)).all()
 }
 
+/** La nómina calculada más recientemente (generada o recalculada), o null si no hay. */
+export async function ultimaNominaCalculada(): Promise<Nomina | null> {
+  return (await db.select().from(nominas).orderBy(desc(nominas.calculadaEn), desc(nominas.id)).limit(1).get()) ?? null
+}
+
 export async function obtenerNomina(id: number): Promise<Nomina | null> {
   return (await db.select().from(nominas).where(eq(nominas.id, id)).get()) ?? null
 }
