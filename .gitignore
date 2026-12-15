@@ -5,3 +5,4 @@ dev-dist
 .vite
 coverage
 *.tsbuildinfo
+*.local.json

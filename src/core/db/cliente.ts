@@ -62,6 +62,11 @@ class ClienteSqlite {
   exportar(): Promise<Uint8Array> {
     return this.enviar({ tipo: 'exportar' })
   }
+
+  /** Reemplaza la base por el archivo dado (lo valida y, si falla, deja la anterior). */
+  importar(bytes: Uint8Array): Promise<void> {
+    return this.enviar({ tipo: 'importar', bytes })
+  }
 }
 
 export const sqlite = new ClienteSqlite()

@@ -1,0 +1,36 @@
+import { MODULOS } from '@/core/permisos'
+
+const ACCIONES: Record<string, string> = {
+  ingreso: 'Ingresó',
+  ingreso_fallido: 'Intento de ingreso fallido',
+  bloqueo: 'Usuario bloqueado por intentos fallidos',
+  salida: 'Cerró sesión',
+  cambiar_clave: 'Cambió su contraseña',
+  crear_base: 'Creó la base de datos',
+  cargar_copia: 'Cargó una copia de la base',
+  crear: 'Creó',
+  editar: 'Editó',
+  eliminar: 'Eliminó',
+  precargar: 'Precargó',
+  restablecer_clave: 'Restableció la contraseña',
+  desbloquear: 'Desbloqueó',
+}
+
+const ENTIDADES: Record<string, string> = {
+  usuario: 'usuario',
+  empresa: 'datos de la empresa',
+  parametros_anio: 'parámetros del año',
+}
+
+export function etiquetaModulo(modulo: string): string {
+  if (modulo === 'auth') return 'Sesión'
+  return MODULOS[modulo as keyof typeof MODULOS] ?? modulo
+}
+
+export function describirEvento(e: { accion: string; entidad: string | null; entidadId: string | null }): string {
+  const accion = ACCIONES[e.accion] ?? e.accion
+  // "Cambió su contraseña" ya dice sobre quién fue la acción.
+  if (!e.entidad || e.accion === 'cambiar_clave') return accion
+  const entidad = ENTIDADES[e.entidad] ?? e.entidad
+  return `${accion} ${entidad}${e.entidadId ? ` ${e.entidad === 'usuario' ? '#' : ''}${e.entidadId}` : ''}`
+}

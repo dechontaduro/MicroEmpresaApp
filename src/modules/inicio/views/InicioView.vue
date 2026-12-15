@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { mensajeError } from '@/core/utils/errores'
 import { computed, onMounted, ref } from 'vue'
 import { useBaseDatosStore } from '@/core/db/store'
 import { useNotificacion } from '@/core/composables/useNotificacion'
+import { registrarAuditoria } from '@/modules/auditoria/repository'
+import { borrarSesionGuardada, useAuthStore } from '@/modules/auth/store'
 import { formatearPesos } from '@/core/utils/dinero'
 import { useEmpresaStore } from '@/modules/parametros/store'
 import { listarParametros } from '@/modules/parametros/repository'
@@ -11,8 +14,13 @@ const baseDatos = useBaseDatosStore()
 const empresaStore = useEmpresaStore()
 const { notificar } = useNotificacion()
 
+const auth = useAuthStore()
 const parametros = ref<ParametrosAnio[]>([])
 const descargando = ref(false)
+const dialogoCarga = ref(false)
+const archivoCopia = ref<File | null>(null)
+const cargandoCopia = ref(false)
+const errorCopia = ref('')
 const anioActual = new Date().getFullYear()
 const parametroActual = computed(() => parametros.value.find((p) => p.anio === anioActual))
 
@@ -21,12 +29,29 @@ onMounted(async () => {
   parametros.value = await listarParametros()
 })
 
+async function cargarCopia() {
+  if (!archivoCopia.value) return
+  cargandoCopia.value = true
+  errorCopia.value = ''
+  try {
+    await baseDatos.cargarCopia(archivoCopia.value)
+    // La auditoría queda en la base recién cargada.
+    await registrarAuditoria({ modulo: 'sync', accion: 'cargar_copia', detalle: { archivo: archivoCopia.value.name } })
+    borrarSesionGuardada()
+    location.replace(location.pathname + '#/login')
+    location.reload()
+  } catch (e) {
+    errorCopia.value = mensajeError(e)
+    cargandoCopia.value = false
+  }
+}
+
 async function descargar() {
   descargando.value = true
   try {
     await baseDatos.descargarCopia()
   } catch (e) {
-    notificar(`No se pudo descargar la copia: ${e instanceof Error ? e.message : e}`, 'error')
+    notificar(`No se pudo descargar la copia: ${mensajeError(e)}`, 'error')
   } finally {
     descargando.value = false
   }
@@ -118,9 +143,37 @@ async function descargar() {
             <v-btn color="primary" prepend-icon="mdi-download" :loading="descargando" @click="descargar">
               Descargar copia
             </v-btn>
+            <v-btn v-if="auth.usuario?.esAdmin" prepend-icon="mdi-upload" @click="dialogoCarga = true">Cargar copia</v-btn>
           </v-card-actions>
         </v-card>
       </v-col>
     </v-row>
+
+    <v-dialog v-model="dialogoCarga" max-width="460" :persistent="cargandoCopia">
+      <v-card title="Cargar una copia">
+        <v-card-text class="d-flex flex-column ga-3">
+          <v-alert type="warning" variant="tonal" density="compact">
+            Todos los datos actuales de este dispositivo se reemplazarán por los de la copia. Descarga antes una copia si
+            quieres conservarlos.
+          </v-alert>
+          <v-file-input
+            v-model="archivoCopia"
+            label="Archivo de copia (.sqlite3)"
+            accept=".sqlite3,.sqlite,.db,application/vnd.sqlite3,application/x-sqlite3"
+            prepend-icon=""
+            prepend-inner-icon="mdi-paperclip"
+            show-size
+          />
+          <v-alert v-if="errorCopia" type="error" variant="tonal" density="compact" :text="errorCopia" />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn :disabled="cargandoCopia" @click="dialogoCarga = false">Cancelar</v-btn>
+          <v-btn color="error" variant="flat" :disabled="!archivoCopia" :loading="cargandoCopia" @click="cargarCopia">
+            Reemplazar datos
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>

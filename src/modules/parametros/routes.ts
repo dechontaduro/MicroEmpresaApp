@@ -14,7 +14,7 @@ export const rutasParametros: RouteRecordRaw[] = [
   {
     path: '/parametros/anios/nuevo',
     component: () => import('./views/ParametroAnioView.vue'),
-    meta: { titulo: 'Nuevo año', modulo: 'parametros' },
+    meta: { titulo: 'Nuevo año', modulo: 'parametros', requiereEditar: true },
   },
   {
     path: '/parametros/anios/:anio(\\d+)',

@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { mensajeError } from '@/core/utils/errores'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useNotificacion } from '@/core/composables/useNotificacion'
+import { useAuthStore } from '@/modules/auth/store'
 import { formatearPesos } from '@/core/utils/dinero'
 import { eliminarParametros, guardarParametros, obtenerParametros, plantillaNuevoAnio } from '../repository'
 import { CLASES_ARL, type DatosParametrosAnio } from '../schema'
@@ -22,6 +24,7 @@ const guardando = ref(false)
 const intentoGuardar = ref(false)
 const dialogoEliminar = ref(false)
 const esNuevo = computed(() => props.anio === undefined)
+const puedeEditar = useAuthStore().puede('parametros', 'editar')
 
 const validacion = computed(() =>
   datos.value ? validarParametrosAnio(normalizar(datos.value), empresaStore.empresa?.tipoPersona) : { errores: [], avisos: [] },
@@ -109,7 +112,7 @@ async function guardar() {
     notificar(`Parámetros de ${normalizados.anio} guardados`)
     router.push('/parametros')
   } catch (e) {
-    notificar(`No se pudo guardar: ${e instanceof Error ? e.message : e}`, 'error')
+    notificar(`No se pudo guardar: ${mensajeError(e)}`, 'error')
   } finally {
     guardando.value = false
   }
@@ -130,7 +133,7 @@ async function eliminar() {
 
   <v-skeleton-loader v-else-if="!datos" type="article, article" />
 
-  <v-form v-else class="d-flex flex-column ga-4" @submit.prevent="guardar">
+  <v-form v-else class="d-flex flex-column ga-4" :disabled="!puedeEditar" @submit.prevent="guardar">
     <v-card>
       <v-card-item prepend-icon="mdi-cash" title="Valores base" />
       <v-card-text>
@@ -275,12 +278,12 @@ async function eliminar() {
     </v-alert>
 
     <div class="d-flex flex-wrap ga-2">
-      <v-btn v-if="!esNuevo" color="error" variant="text" prepend-icon="mdi-delete-outline" @click="dialogoEliminar = true">
+      <v-btn v-if="!esNuevo && puedeEditar" color="error" variant="text" prepend-icon="mdi-delete-outline" @click="dialogoEliminar = true">
         Eliminar
       </v-btn>
       <v-spacer />
-      <v-btn to="/parametros">Cancelar</v-btn>
-      <v-btn type="submit" color="primary" variant="flat" :loading="guardando">Guardar</v-btn>
+      <v-btn to="/parametros">{{ puedeEditar ? 'Cancelar' : 'Volver' }}</v-btn>
+      <v-btn v-if="puedeEditar" type="submit" color="primary" variant="flat" :loading="guardando">Guardar</v-btn>
     </div>
 
     <v-dialog v-model="dialogoEliminar" max-width="400">

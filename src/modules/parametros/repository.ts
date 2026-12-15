@@ -1,6 +1,7 @@
 import { desc, eq } from 'drizzle-orm'
 import { db } from '@/core/db/drizzle'
 import { ahoraIso } from '@/core/utils/fechas'
+import { registrarAuditoria } from '@/modules/auditoria/repository'
 import { empresa, parametrosAnuales, type NuevaEmpresa, type DatosParametrosAnio, type ParametrosAnio, type TipoPersona } from './schema'
 import {
   exoneracionPorDefecto,
@@ -19,6 +20,7 @@ export async function obtenerEmpresa() {
 export async function guardarEmpresa(datos: Omit<NuevaEmpresa, 'id' | 'actualizadoEn'>) {
   const fila = { ...datos, id: ID_EMPRESA, actualizadoEn: ahoraIso() }
   await db.insert(empresa).values(fila).onConflictDoUpdate({ target: empresa.id, set: fila })
+  await registrarAuditoria({ modulo: 'parametros', accion: 'editar', entidad: 'empresa' })
 }
 
 export async function listarParametros(): Promise<ParametrosAnio[]> {
@@ -33,13 +35,21 @@ export async function guardarParametros(datos: DatosParametrosAnio, anioOriginal
   const fila = { ...datos, actualizadoEn: ahoraIso() }
   if (anioOriginal !== undefined && anioOriginal !== datos.anio) {
     await db.update(parametrosAnuales).set(fila).where(eq(parametrosAnuales.anio, anioOriginal))
-    return
+  } else {
+    await db.insert(parametrosAnuales).values(fila).onConflictDoUpdate({ target: parametrosAnuales.anio, set: fila })
   }
-  await db.insert(parametrosAnuales).values(fila).onConflictDoUpdate({ target: parametrosAnuales.anio, set: fila })
+  await registrarAuditoria({
+    modulo: 'parametros',
+    accion: anioOriginal === undefined ? 'crear' : 'editar',
+    entidad: 'parametros_anio',
+    entidadId: datos.anio,
+    detalle: { smmlv: datos.smmlv, auxilioTransporte: datos.auxilioTransporte },
+  })
 }
 
 export async function eliminarParametros(anio: number) {
   await db.delete(parametrosAnuales).where(eq(parametrosAnuales.anio, anio))
+  await registrarAuditoria({ modulo: 'parametros', accion: 'eliminar', entidad: 'parametros_anio', entidadId: anio })
 }
 
 /** Valores sugeridos para un año nuevo: copia los porcentajes del año más reciente registrado. */
@@ -75,6 +85,14 @@ export async function precargarAniosOficiales(anios: number[], tipoPersona?: Tip
     notas: 'Precargado con los valores oficiales. Verificar.',
     actualizadoEn: ahoraIso(),
   }))
-  if (nuevos.length) await db.insert(parametrosAnuales).values(nuevos)
+  if (nuevos.length) {
+    await db.insert(parametrosAnuales).values(nuevos)
+    await registrarAuditoria({
+      modulo: 'parametros',
+      accion: 'precargar',
+      entidad: 'parametros_anio',
+      detalle: { anios: nuevos.map((n) => n.anio) },
+    })
+  }
   return nuevos.length
 }

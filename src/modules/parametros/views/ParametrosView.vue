@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useNotificacion } from '@/core/composables/useNotificacion'
+import { useAuthStore } from '@/modules/auth/store'
 import { formatearPesos } from '@/core/utils/dinero'
 import { listarParametros, precargarAniosOficiales } from '../repository'
 import type { ParametrosAnio } from '../schema'
@@ -9,6 +10,7 @@ import { VALORES_OFICIALES } from '../valores-oficiales'
 
 const empresaStore = useEmpresaStore()
 const { notificar } = useNotificacion()
+const puedeEditar = useAuthStore().puede('parametros', 'editar')
 
 const parametros = ref<ParametrosAnio[]>([])
 const cargando = ref(true)
@@ -58,10 +60,10 @@ async function precargar() {
 
     <div class="d-flex align-center flex-wrap ga-2">
       <div class="text-title-large flex-grow-1">Parámetros legales por año</div>
-      <v-btn v-if="aniosDisponibles.length" variant="tonal" prepend-icon="mdi-history" @click="abrirPrecarga">
+      <v-btn v-if="puedeEditar && aniosDisponibles.length" variant="tonal" prepend-icon="mdi-history" @click="abrirPrecarga">
         Precargar años
       </v-btn>
-      <v-btn color="primary" prepend-icon="mdi-plus" to="/parametros/anios/nuevo">Nuevo año</v-btn>
+      <v-btn v-if="puedeEditar" color="primary" prepend-icon="mdi-plus" to="/parametros/anios/nuevo">Nuevo año</v-btn>
     </div>
 
     <v-skeleton-loader v-if="cargando" type="list-item-two-line@3" />

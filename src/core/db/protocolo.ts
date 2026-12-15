@@ -22,6 +22,7 @@ export type Solicitud =
   | { tipo: 'ejecutar'; sql: string; params: ValorSql[]; metodo: MetodoConsulta }
   | { tipo: 'lote'; sentencias: Sentencia[] }
   | { tipo: 'exportar' }
+  | { tipo: 'importar'; bytes: Uint8Array }
 
 export type SolicitudConId = Solicitud & { id: number }
 

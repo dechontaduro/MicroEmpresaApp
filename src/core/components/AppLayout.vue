@@ -1,27 +1,35 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
 import { menuPrincipal } from '@/core/router/menu'
 import { TEMA_GUARDADO } from '@/core/plugins/vuetify'
-import { useNotificacion } from '@/core/composables/useNotificacion'
+import { useAuthStore } from '@/modules/auth/store'
 
 const route = useRoute()
+const router = useRouter()
 const { mobile } = useDisplay()
 const tema = useTheme()
-const { estado: notificacion } = useNotificacion()
+const auth = useAuthStore()
 const menuAbierto = ref(true)
+
+const opcionesMenu = computed(() => menuPrincipal.filter((o) => !o.modulo || auth.puede(o.modulo)))
 
 const titulo = computed(() => route.meta.titulo ?? 'MicroEmpresa')
 const esOscuro = computed(() => tema.global.current.value.dark)
 
 /** Ruta del menú activa: la opción cuyo prefijo coincide con la ruta actual. */
 const rutaMenuActiva = computed(() => {
-  const coincidencias = menuPrincipal.filter((o) =>
+  const coincidencias = opcionesMenu.value.filter((o) =>
     o.ruta === '/' ? route.path === '/' : route.path.startsWith(o.ruta),
   )
   return coincidencias.at(-1)?.ruta ?? '/'
 })
+
+async function salir() {
+  await auth.salir()
+  router.replace('/login')
+}
 
 function cambiarTema() {
   const nuevo = esOscuro.value ? 'claro' : 'oscuro'
@@ -39,7 +47,7 @@ function cambiarTema() {
     <v-divider />
     <v-list nav density="comfortable" color="primary">
       <v-list-item
-        v-for="opcion in menuPrincipal"
+        v-for="opcion in opcionesMenu"
         :key="opcion.ruta"
         :to="opcion.ruta"
         :prepend-icon="opcion.icono"
@@ -62,6 +70,21 @@ function cambiarTema() {
         :title="esOscuro ? 'Tema claro' : 'Tema oscuro'"
         @click="cambiarTema"
       />
+      <v-menu location="bottom end">
+        <template #activator="{ props: activador }">
+          <v-btn v-bind="activador" icon title="Mi cuenta" class="mr-1">
+            <v-avatar color="secondary" size="34" class="text-body-medium font-weight-bold">{{ auth.iniciales }}</v-avatar>
+          </v-btn>
+        </template>
+        <v-card min-width="240">
+          <v-card-item :title="auth.usuario?.nombre" :subtitle="`@${auth.usuario?.usuario} · ${auth.usuario?.rolNombre}`" />
+          <v-divider />
+          <v-list density="comfortable">
+            <v-list-item prepend-icon="mdi-lock-reset" title="Cambiar contraseña" to="/cambiar-clave" />
+            <v-list-item prepend-icon="mdi-logout" title="Cerrar sesión" @click="salir" />
+          </v-list>
+        </v-card>
+      </v-menu>
     </template>
   </v-app-bar>
 
@@ -73,15 +96,11 @@ function cambiarTema() {
   </v-main>
 
   <v-bottom-navigation v-if="mobile" grow color="primary" :model-value="rutaMenuActiva" mandatory>
-    <v-btn v-for="opcion in menuPrincipal" :key="opcion.ruta" :value="opcion.ruta" :to="opcion.ruta">
+    <v-btn v-for="opcion in opcionesMenu" :key="opcion.ruta" :value="opcion.ruta" :to="opcion.ruta">
       <v-icon>{{ opcion.icono }}</v-icon>
       <span>{{ opcion.titulo }}</span>
     </v-btn>
   </v-bottom-navigation>
-
-  <v-snackbar v-model="notificacion.visible" :color="notificacion.color" timeout="3500" location="bottom">
-    {{ notificacion.texto }}
-  </v-snackbar>
 </template>
 
 <style scoped>
