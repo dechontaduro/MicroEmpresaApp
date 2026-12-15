@@ -1,4 +1,6 @@
 <script setup lang="ts">
+/** Raíz del sitio (./ en el build): los archivos de public/ se piden desde ahí. */
+const baseUrl = import.meta.env.BASE_URL
 import { mensajeError } from '@/core/utils/errores'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -71,7 +73,7 @@ async function cargarCopia() {
   <div class="fondo d-flex align-center justify-center pa-4">
     <div class="contenedor">
       <div class="text-center mb-6">
-        <v-img src="/logo.svg" width="72" height="72" class="mx-auto mb-3" />
+        <v-img :src="`${baseUrl}logo.svg`" width="72" height="72" class="mx-auto mb-3" />
         <div class="text-headline-medium font-weight-bold">MicroEmpresa</div>
         <div class="text-medium-emphasis">Empleados y nómina de tu empresa</div>
       </div>

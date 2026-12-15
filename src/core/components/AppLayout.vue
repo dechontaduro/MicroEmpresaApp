@@ -1,4 +1,6 @@
 <script setup lang="ts">
+/** Raíz del sitio (./ en el build): los archivos de public/ se piden desde ahí. */
+const baseUrl = import.meta.env.BASE_URL
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
@@ -68,7 +70,7 @@ function cambiarTema() {
 <template>
   <v-navigation-drawer v-if="!mobile" v-model="menuAbierto" :rail="false" width="240">
     <div class="d-flex align-center ga-3 pa-4">
-      <v-img src="/logo.svg" width="36" height="36" max-width="36" />
+      <v-img :src="`${baseUrl}logo.svg`" width="36" height="36" max-width="36" />
       <span class="text-title-large font-weight-bold">MicroEmpresa</span>
     </div>
     <v-divider />
