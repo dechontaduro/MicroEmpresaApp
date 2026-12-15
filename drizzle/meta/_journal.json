@@ -29,6 +29,13 @@
       "when": 1797304627547,
       "tag": "0003_empleados_y_contratos",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797306387478,
+      "tag": "0004_novedades_y_nomina",
+      "breakpoints": true
     }
   ]
 }

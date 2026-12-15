@@ -14,6 +14,13 @@ const auth = useAuthStore()
 const menuAbierto = ref(true)
 
 const opcionesMenu = computed(() => menuPrincipal.filter((o) => !o.modulo || auth.puede(o.modulo)))
+// En el celular caben pocas opciones: las demás van en "Más".
+const opcionesBarra = computed(() => {
+  const todas = opcionesMenu.value
+  return todas.length <= 5 ? todas : todas.filter((o) => o.barraInferior)
+})
+const opcionesMas = computed(() => opcionesMenu.value.filter((o) => !opcionesBarra.value.includes(o)))
+const enMas = computed(() => opcionesMas.value.some((o) => o.ruta === rutaMenuActiva.value))
 
 const titulo = computed(() => route.meta.titulo ?? 'MicroEmpresa')
 const esOscuro = computed(() => tema.global.current.value.dark)
@@ -95,11 +102,22 @@ function cambiarTema() {
     </v-container>
   </v-main>
 
-  <v-bottom-navigation v-if="mobile" grow color="primary" :model-value="rutaMenuActiva" mandatory>
-    <v-btn v-for="opcion in opcionesMenu" :key="opcion.ruta" :value="opcion.ruta" :to="opcion.ruta">
+  <v-bottom-navigation v-if="mobile" grow color="primary" :model-value="enMas ? 'mas' : rutaMenuActiva" mandatory>
+    <v-btn v-for="opcion in opcionesBarra" :key="opcion.ruta" :value="opcion.ruta" :to="opcion.ruta">
       <v-icon>{{ opcion.icono }}</v-icon>
       <span>{{ opcion.titulo }}</span>
     </v-btn>
+    <v-menu v-if="opcionesMas.length" location="top end">
+      <template #activator="{ props: activador }">
+        <v-btn v-bind="activador" value="mas">
+          <v-icon>mdi-dots-horizontal</v-icon>
+          <span>Más</span>
+        </v-btn>
+      </template>
+      <v-list density="comfortable" min-width="200">
+        <v-list-item v-for="opcion in opcionesMas" :key="opcion.ruta" :to="opcion.ruta" :prepend-icon="opcion.icono" :title="opcion.titulo" />
+      </v-list>
+    </v-menu>
   </v-bottom-navigation>
 </template>
 

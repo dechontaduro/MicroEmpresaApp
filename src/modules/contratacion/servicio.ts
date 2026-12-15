@@ -5,6 +5,8 @@ import { registrarAuditoria } from '@/modules/auditoria/repository'
 import { buscarPorDocumento, insertarEmpleado, obtenerEmpleado } from '@/modules/empleados/repository'
 import type { DatosEmpleado } from '@/modules/empleados/schema'
 import { normalizarEmpleado, validarEmpleado } from '@/modules/empleados/validaciones'
+import { exigirMesesAbiertos } from '@/modules/nomina/cierres'
+import { novedadesDeContrato } from '@/modules/novedades/repository'
 import { obtenerParametros } from '@/modules/parametros/repository'
 import {
   actualizarCondiciones,
@@ -99,6 +101,7 @@ export async function incorporarEmpleado(empleado: DatosEmpleado, contrato: Dato
   const e = normalizarEmpleado(empleado)
   exigirSinErrores(validarEmpleado(e))
   const c = prepararContrato(contrato, [])
+  await exigirMesesAbiertos(null, c.fechaIngreso, contrato.retiro?.fecha ?? null)
   const existente = await buscarPorDocumento(e.tipoDocumento, e.documento)
   if (existente)
     throw new ErrorNegocio(
@@ -124,6 +127,7 @@ export async function crearContrato(empleadoId: number, datos: DatosNuevoContrat
   if (!(await obtenerEmpleado(empleadoId))) throw new ErrorNegocio('El empleado no existe.')
   const otros = await contratosDeEmpleado(empleadoId)
   const c = prepararContrato(datos, otros)
+  await exigirMesesAbiertos(null, c.fechaIngreso, datos.retiro?.fecha ?? null)
   return enTransaccion(async () => {
     const id = await guardarContrato(empleadoId, c, datos)
     await registrarAuditoria({
@@ -161,6 +165,23 @@ export async function editarContrato(id: number, condiciones: CondicionesContrat
   const cruce = contratoQueSeCruza({ fechaIngreso: c.fechaIngreso, fechaRetiro: actual.fechaRetiro }, otros, id)
   if (cruce) throw new ErrorNegocio(mensajeCruce(cruce))
 
+  const novedadPrevia = (await novedadesDeContrato(id)).find((n) => n.fechaInicio < c.fechaIngreso)
+  if (novedadPrevia) throw new ErrorNegocio(`Hay una novedad desde el ${formatearFecha(novedadPrevia.fechaInicio)}, antes del nuevo ingreso.`)
+
+  // Solo bloquean los cambios que alteran el cálculo de la nómina.
+  const cambiaCalculo =
+    c.fechaIngreso !== actual.fechaIngreso ||
+    c.jornada !== actual.jornada ||
+    c.diasSemana !== actual.diasSemana ||
+    c.modalidadCotizacion !== actual.modalidadCotizacion ||
+    c.aportaSalud !== actual.aportaSalud ||
+    c.claseRiesgoArl !== actual.claseRiesgoArl ||
+    (inicial !== undefined && inicial.valor !== salarioInicial)
+  if (cambiaCalculo) {
+    await exigirMesesAbiertos(id, '1900-01-01', null)
+    if (c.fechaIngreso < actual.fechaIngreso) await exigirMesesAbiertos(null, c.fechaIngreso, actual.fechaIngreso)
+  }
+
   await enTransaccion(async () => {
     await actualizarCondiciones(id, c)
     if (inicial) await actualizarSalario(inicial.id, { vigenteDesde: c.fechaIngreso, valor: salarioInicial, tipoSalario })
@@ -185,6 +206,7 @@ export async function ajustarSalario(contratoId: number, datos: DatosAjusteSalar
   const contrato = await contratoExistente(contratoId)
   const salario: DatosSalario = { ...datos, tipoSalario: tipoSalarioDeJornada(contrato.jornada) }
   exigirSinErrores(validarSalario(salario, contrato, contrato.salarios))
+  await exigirMesesAbiertos(contratoId, datos.vigenteDesde, null)
   return enTransaccion(async () => {
     const id = await insertarSalario(contratoId, salario)
     await registrarAuditoria({
@@ -205,6 +227,7 @@ export async function eliminarAjusteSalario(salarioId: number, contratoId: numbe
   if (indice < 0) throw new ErrorNegocio('El ajuste de salario no existe.')
   if (indice === 0) throw new ErrorNegocio('El salario inicial no se puede borrar; corrígelo editando el contrato.')
   const s = contrato.salarios[indice]!
+  await exigirMesesAbiertos(contratoId, s.vigenteDesde, null)
   await enTransaccion(async () => {
     await borrarSalario(salarioId)
     await registrarAuditoria({
@@ -221,6 +244,10 @@ export async function registrarRetiro(contratoId: number, retiro: DatosRetiro) {
   const contrato = await contratoExistente(contratoId)
   if (contrato.fechaRetiro) throw new ErrorNegocio('Este contrato ya tiene retiro registrado.')
   exigirSinErrores(validarRetiro(retiro, contrato))
+  const novedadPosterior = (await novedadesDeContrato(contratoId)).find((n) => n.fechaFin > retiro.fecha)
+  if (novedadPosterior)
+    throw new ErrorNegocio(`Hay una novedad hasta el ${formatearFecha(novedadPosterior.fechaFin)}, después de la fecha de retiro. Ajústala primero.`)
+  await exigirMesesAbiertos(contratoId, retiro.fecha, null)
   await enTransaccion(async () => {
     await fijarRetiro(contratoId, retiro)
     await registrarAuditoria({
@@ -240,6 +267,7 @@ export async function anularRetiro(contratoId: number) {
   const otros = await contratosDeEmpleado(contrato.empleadoId)
   const cruce = contratoQueSeCruza({ fechaIngreso: contrato.fechaIngreso, fechaRetiro: null }, otros, contratoId)
   if (cruce) throw new ErrorNegocio(`No se puede anular: el empleado tiene un contrato posterior. ${mensajeCruce(cruce)}`)
+  await exigirMesesAbiertos(null, contrato.fechaRetiro, null)
   await enTransaccion(async () => {
     await fijarRetiro(contratoId, null)
     await registrarAuditoria({
@@ -255,6 +283,7 @@ export async function anularRetiro(contratoId: number) {
 /** Borra un contrato creado por error, con sus salarios. */
 export async function eliminarContrato(contratoId: number) {
   const contrato = await contratoExistente(contratoId)
+  await exigirMesesAbiertos(contratoId, '1900-01-01', null)
   await enTransaccion(async () => {
     await borrarContrato(contratoId)
     await registrarAuditoria({

@@ -5,6 +5,8 @@ import { rutasAuth } from '@/modules/auth/routes'
 import { rutasContratacion } from '@/modules/contratacion/routes'
 import { rutasEmpleados } from '@/modules/empleados/routes'
 import { rutasInicio } from '@/modules/inicio/routes'
+import { rutasNomina } from '@/modules/nomina/routes'
+import { rutasNovedades } from '@/modules/novedades/routes'
 import { rutasParametros } from '@/modules/parametros/routes'
 import { rutasUsuarios } from '@/modules/usuarios/routes'
 
@@ -28,6 +30,8 @@ const rutas: RouteRecordRaw[] = [
   ...rutasInicio,
   ...rutasEmpleados,
   ...rutasContratacion,
+  ...rutasNovedades,
+  ...rutasNomina,
   ...rutasParametros,
   ...rutasUsuarios,
   { path: '/:pathMatch(.*)*', redirect: '/' },
