@@ -55,3 +55,37 @@ export function hoyIso(): string {
 export function ahoraIso(): string {
   return new Date().toISOString()
 }
+
+/** Suma (o resta, con n negativo) días calendario a una fecha ISO. */
+export function sumarDias(fecha: string, n: number): string {
+  const { anio, mes, dia } = partesFecha(fecha)
+  const d = new Date(Date.UTC(anio, mes - 1, dia + n))
+  return d.toISOString().slice(0, 10)
+}
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+
+/** "2025-03-01" → "1 mar 2025". */
+export function formatearFecha(fecha: string | null | undefined): string {
+  if (!fecha) return ''
+  const { anio, mes, dia } = partesFecha(fecha)
+  return `${dia} ${MESES_CORTOS[mes - 1]} ${anio}`
+}
+
+/** Duración calendario entre dos fechas (ambas incluidas), p. ej. "2 años, 3 meses". */
+export function describirDuracion(desde: string, hasta: string): string {
+  const a = partesFecha(desde)
+  const fin = partesFecha(sumarDias(hasta, 1))
+  let meses = (fin.anio - a.anio) * 12 + (fin.mes - a.mes)
+  if (fin.dia < a.dia) meses--
+  const anios = Math.floor(meses / 12)
+  meses %= 12
+  const partes: string[] = []
+  if (anios) partes.push(`${anios} ${anios === 1 ? 'año' : 'años'}`)
+  if (meses) partes.push(`${meses} ${meses === 1 ? 'mes' : 'meses'}`)
+  if (!partes.length) {
+    const dias = Math.round((Date.UTC(fin.anio, fin.mes - 1, fin.dia) - Date.UTC(a.anio, a.mes - 1, a.dia)) / 86_400_000)
+    return `${dias} ${dias === 1 ? 'día' : 'días'}`
+  }
+  return partes.join(', ')
+}

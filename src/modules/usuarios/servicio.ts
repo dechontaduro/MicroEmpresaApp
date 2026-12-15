@@ -11,7 +11,9 @@ import {
 import { ID_ROL_ADMIN } from './schema'
 import { normalizarUsuario, validarClave, validarNombrePersona, validarNombreUsuario } from './validaciones'
 
-export class ErrorNegocio extends Error {}
+import { ErrorNegocio } from '@/core/utils/errores'
+
+export { ErrorNegocio }
 
 function exigir(error: string | null) {
   if (error) throw new ErrorNegocio(error)

@@ -2,6 +2,8 @@ import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-rou
 import { useBaseDatosStore } from '@/core/db/store'
 import { useAuthStore } from '@/modules/auth/store'
 import { rutasAuth } from '@/modules/auth/routes'
+import { rutasContratacion } from '@/modules/contratacion/routes'
+import { rutasEmpleados } from '@/modules/empleados/routes'
 import { rutasInicio } from '@/modules/inicio/routes'
 import { rutasParametros } from '@/modules/parametros/routes'
 import { rutasUsuarios } from '@/modules/usuarios/routes'
@@ -24,6 +26,8 @@ declare module 'vue-router' {
 const rutas: RouteRecordRaw[] = [
   ...rutasAuth,
   ...rutasInicio,
+  ...rutasEmpleados,
+  ...rutasContratacion,
   ...rutasParametros,
   ...rutasUsuarios,
   { path: '/:pathMatch(.*)*', redirect: '/' },

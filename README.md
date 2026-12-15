@@ -28,5 +28,7 @@ npm run icons        # regenerar los íconos de la PWA desde public/logo.svg
 - Al abrir la app sin usuarios aparece la **bienvenida**: crear base nueva (empresa + administrador) o cargar una copia `.sqlite3`.
 - Credenciales de prueba para la base de desarrollo: `tests/fixtures/credenciales-dev.local.json` (ignorado por git).
 - Permisos: el rol Administrador (id 1) puede todo. Las rutas declaran `meta.modulo` / `meta.requiereEditar` y el guard de `src/core/router/index.ts` las protege; el menú se filtra igual.
+- Escrituras de varios pasos (p. ej. incorporar = empleado + contrato + salario): envolverlas en `enTransaccion()` de `src/core/db/transaccion.ts` para que se guarde todo o nada.
+- Reglas de negocio: lanzar `ErrorNegocio` (de `src/core/utils/errores.ts`); su mensaje se muestra tal cual.
 - Errores: usar `mensajeError()` de `src/core/utils/errores.ts` para mostrar errores; nunca el texto crudo de una consulta SQL.
 - Para agregar un módulo: crear su carpeta en `src/modules`, exportar su `schema.ts` en `src/core/db/schema.ts`, registrar sus rutas en `src/core/router/index.ts`, su opción en `src/core/router/menu.ts` y su clave en `MODULOS` de `src/core/permisos.ts`.

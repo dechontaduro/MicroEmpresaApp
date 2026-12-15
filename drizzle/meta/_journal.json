@@ -22,6 +22,13 @@
       "when": 1797285713855,
       "tag": "0002_semilla_rol_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797304627547,
+      "tag": "0003_empleados_y_contratos",
+      "breakpoints": true
     }
   ]
 }

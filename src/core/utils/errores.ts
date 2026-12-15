@@ -12,3 +12,12 @@ export function mensajeError(e: unknown): string {
   }
   return texto
 }
+
+/** Error de una regla del negocio: su mensaje es para el usuario. */
+export class ErrorNegocio extends Error {}
+
+/** Lanza un ErrorNegocio con todos los errores encontrados, si hay alguno. */
+export function exigirSinErrores(errores: (string | null)[]) {
+  const reales = errores.filter((e): e is string => !!e)
+  if (reales.length) throw new ErrorNegocio(reales.join(' '))
+}
