@@ -10,6 +10,8 @@ import { useEmpresaStore } from '@/modules/parametros/store'
 import { listarParametros } from '@/modules/parametros/repository'
 import type { ParametrosAnio } from '@/modules/parametros/schema'
 import TotalesNomina from '@/modules/nomina/components/TotalesNomina.vue'
+import ProvisionesAnio from '@/modules/nomina/components/ProvisionesAnio.vue'
+import { anioUltimaNomina, provisionesDelAnio, type ProvisionesAnio as DatosProvisiones } from '@/modules/nomina/provisiones'
 import { googleConfigurado } from '@/modules/sync/google'
 import { useSyncStore } from '@/modules/sync/store'
 import { nombreMes } from '@/modules/nomina/cierres'
@@ -34,6 +36,8 @@ const parametroActual = computed(() => parametros.value.find((p) => p.anio === a
 
 /** Totales de la última nómina calculada (solo para quien puede ver la nómina). */
 const ultimaNomina = ref<{ nomina: Nomina; filas: NominaEmpleado[]; lineas: NominaLinea[] } | null>(null)
+/** Provisiones acumuladas del año de la última nómina. */
+const provisiones = ref<DatosProvisiones | null>(null)
 
 const mesUltimaNomina = computed(() => {
   const n = ultimaNomina.value?.nomina
@@ -51,6 +55,8 @@ onMounted(async () => {
       const filas = await empleadosDeNomina(nomina.id)
       ultimaNomina.value = { nomina, filas, lineas: await lineasDeEmpleados(filas.map((f) => f.id)) }
     }
+    const anio = await anioUltimaNomina()
+    if (anio) provisiones.value = await provisionesDelAnio(anio)
   }
 })
 
@@ -121,6 +127,8 @@ async function descargar() {
         </v-card-actions>
       </template>
     </TotalesNomina>
+
+    <ProvisionesAnio v-if="provisiones" :datos="provisiones" />
 
     <v-alert
       v-if="!baseDatos.persistente"

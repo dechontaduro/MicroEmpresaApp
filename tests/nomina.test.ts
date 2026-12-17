@@ -16,6 +16,7 @@ const nomina = await import('@/modules/nomina/servicio')
 const repoNomina = await import('@/modules/nomina/repository')
 const liquidaciones = await import('@/modules/liquidaciones/servicio')
 const repoLiquidaciones = await import('@/modules/liquidaciones/repository')
+const provisiones = await import('@/modules/nomina/provisiones')
 const { guardarEmpresa, guardarParametros, plantillaNuevoAnio } = await import('@/modules/parametros/repository')
 
 function empleado(documento: string, nombres = 'Ana'): DatosEmpleado {
@@ -284,6 +285,28 @@ describe('prima en la nómina de junio y diciembre', () => {
     expect(await repoLiquidaciones.pagosDeContrato(contratoAna)).toHaveLength(0)
   })
 
+  it('las provisiones del año suman las nóminas y restan lo pagado', async () => {
+    for (let mes = 1; mes <= 5; mes++) await nomina.generarNomina(2025, mes)
+    const junio = await nomina.generarNomina(2025, 6)
+    await nomina.cerrarNomina(junio, null)
+
+    const p = await provisiones.provisionesDelAnio(2025)
+    expect(p.meses.map((m) => m.mes)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(p.meses.filter((m) => m.estado === 'borrador')).toHaveLength(5)
+    const ana = p.empleados.find((e) => e.contratoId === contratoAna)!
+    const lineaJunio = async (concepto: string) => {
+      const fila = (await repoNomina.obtenerEmpleadoNomina(junio, contratoAna))!
+      return (await repoNomina.lineasDeEmpleados([fila.id])).find((l) => l.tipo === 'provision' && l.concepto === concepto)!.valor
+    }
+    // Mismo salario todo el semestre: seis veces la provisión de junio.
+    expect(ana.conceptos.prima).toEqual({ provisionado: 6 * (await lineaJunio('prima')), pagado: 811_750 })
+    expect(ana.conceptos.vacaciones.provisionado).toBe(6 * (await lineaJunio('vacaciones_provision')))
+    expect(ana.conceptos.cesantias.pagado).toBe(0)
+    expect(p.totales.prima.pagado).toBe(811_750)
+    // Otro año sin nóminas queda vacío.
+    expect(await provisiones.provisionesDelAnio(2024)).toMatchObject({ meses: [], empleados: [] })
+  })
+
   it('descuenta la prima que ya se pagó del semestre', async () => {
     await liquidaciones.registrarPago({ contratoId: contratoAna, concepto: 'prima', desde: '2025-01-01', hasta: '2025-06-30', valor: 300_000, dias: null, fechaPago: '2025-06-10', nota: null })
     const id = await nomina.generarNomina(2025, 6)
@@ -312,5 +335,30 @@ describe('prima en la nómina de junio y diciembre', () => {
     expect(prima.valor).toBe(405_875)
     expect(nomina.montoQuincena(fer, 'segunda')).toBe(fer.neto - fer.pagoPrimeraQuincena)
     expect(fer.pagoPrimeraQuincena).toBe(811_750)
+  })
+})
+
+describe('agrupar provisiones', () => {
+  it('suma por empleado y concepto, une vacaciones y usa el nombre más reciente', () => {
+    const r = provisiones.agruparProvisiones(
+      [
+        { contratoId: 1, nombre: 'Ana', mes: 1, concepto: 'prima', valor: 100 },
+        { contratoId: 1, nombre: 'Ana María', mes: 2, concepto: 'prima', valor: 100 },
+        { contratoId: 1, nombre: 'Ana', mes: 1, concepto: 'vacaciones_provision', valor: 40 },
+        { contratoId: 2, nombre: 'Beto', mes: 1, concepto: 'cesantias', valor: 50 },
+      ],
+      [
+        { contratoId: 1, concepto: 'prima', valor: 150 },
+        { contratoId: 1, concepto: 'vacaciones', valor: 10 },
+        // De alguien sin provisiones en el año: no se cuenta.
+        { contratoId: 9, concepto: 'prima', valor: 999 },
+      ],
+    )
+    expect(r.empleados.map((e) => e.nombre)).toEqual(['Ana María', 'Beto'])
+    expect(r.empleados[0]!.conceptos.prima).toEqual({ provisionado: 200, pagado: 150 })
+    expect(r.empleados[0]!.conceptos.vacaciones).toEqual({ provisionado: 40, pagado: 10 })
+    expect(r.totales.prima).toEqual({ provisionado: 200, pagado: 150 })
+    expect(provisiones.totalProvisionado(r.totales)).toBe(290)
+    expect(provisiones.totalPagado(r.totales)).toBe(160)
   })
 })
