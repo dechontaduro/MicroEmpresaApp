@@ -1,11 +1,10 @@
 <script setup lang="ts">
-/** Raíz del sitio (./ en el build): los archivos de public/ se piden desde ahí. */
-const baseUrl = import.meta.env.BASE_URL
 import { mensajeError } from '@/core/utils/errores'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useEmpresaStore } from '@/modules/parametros/store'
 import { useAuthStore } from '../store'
+import { urlIcono } from '@/modules/parametros/icono'
 
 const router = useRouter()
 const route = useRoute()
@@ -52,7 +51,7 @@ async function ingresar() {
   <div class="fondo d-flex align-center justify-center pa-4">
     <v-card class="tarjeta pa-2" elevation="6">
       <v-card-text class="text-center">
-        <v-img :src="`${baseUrl}logo.svg`" width="64" height="64" class="mx-auto mb-3" />
+        <v-img :src="urlIcono(empresaStore.empresa?.logo)" width="64" height="64" class="mx-auto mb-3" />
         <div class="text-headline-small font-weight-bold">{{ empresaStore.empresa?.nombre ?? 'MicroEmpresa' }}</div>
         <div class="text-medium-emphasis">Ingresa para continuar</div>
       </v-card-text>

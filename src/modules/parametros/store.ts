@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import { aplicarIconoPestana } from './icono'
 import type { Empresa } from './schema'
 import { guardarEmpresa, obtenerEmpresa } from './repository'
 
@@ -7,6 +8,7 @@ import { guardarEmpresa, obtenerEmpresa } from './repository'
 export const useEmpresaStore = defineStore('empresa', () => {
   const empresa = ref<Empresa | null>(null)
   const cargada = ref(false)
+  watch(() => empresa.value?.logo, (logo) => aplicarIconoPestana(logo))
 
   async function cargar() {
     empresa.value = await obtenerEmpresa()

@@ -64,6 +64,13 @@
       "when": 1797313294591,
       "tag": "0008_prima_en_nomina",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797473268544,
+      "tag": "0009_logo_empresa",
+      "breakpoints": true
     }
   ]
 }

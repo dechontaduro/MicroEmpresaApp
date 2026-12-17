@@ -29,6 +29,8 @@ export const empresa = sqliteTable('empresa', {
   correo: text('correo'),
   /** Si el auxilio de transporte se reparte entre las dos quincenas (true) o se paga todo en la segunda. */
   auxilioPrimeraQuincena: integer('auxilio_primera_quincena', { mode: 'boolean' }).notNull().default(true),
+  /** Ícono de la app (imagen PNG cuadrada en data URL). Va en la base para que se sincronice. */
+  logo: text('logo'),
   actualizadoEn: text('actualizado_en').notNull(),
 })
 
