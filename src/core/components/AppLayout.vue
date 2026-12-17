@@ -102,6 +102,10 @@ function cambiarTema() {
     <template #prepend>
       <v-app-bar-nav-icon v-if="!mobile" @click="menuAbierto = !menuAbierto" />
       <v-btn v-if="mobile ? route.path !== '/' : !esPantallaDeMenu" icon="mdi-arrow-left" title="Volver" @click="volver" />
+      <!-- En el celular no hay menú lateral: el logo va en la barra del inicio, junto al nombre. -->
+      <v-avatar v-else-if="mobile" size="36" rounded="lg" class="ml-3">
+        <v-img :src="urlIcono(empresa.empresa?.logo)" :alt="nombreApp" />
+      </v-avatar>
     </template>
     <v-app-bar-title>{{ titulo }}</v-app-bar-title>
     <template #append>
