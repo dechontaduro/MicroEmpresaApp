@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import DialogoEditarValor from '@/core/components/DialogoEditarValor.vue'
+import LineaValor from '@/core/components/LineaValor.vue'
+import { useNotificacion } from '@/core/composables/useNotificacion'
 import { formatearPesos } from '@/core/utils/dinero'
+import { mensajeError } from '@/core/utils/errores'
 import { formatearFecha } from '@/core/utils/fechas'
+import { useAuthStore } from '@/modules/auth/store'
 import { useEmpresaStore } from '@/modules/parametros/store'
 import { nombreMes } from '../cierres'
 import { NOMBRES_CONCEPTO, NOMBRES_PAGADOR } from '../etiquetas'
 import { lineasDeEmpleados, obtenerEmpleadoNomina, obtenerNomina } from '../repository'
 import type { Nomina, NominaEmpleado, NominaLinea } from '../schema'
-import { fechaPago, type Quincena } from '../servicio'
+import { editarValorNomina, fechaPago, type Quincena } from '../servicio'
 
 const props = defineProps<{ id: number; contratoId: number; pago?: Quincena }>()
 const empresa = useEmpresaStore()
@@ -47,13 +52,48 @@ function cambiarRecibo(q: Quincena | 'mes') {
   history.replaceState(history.state, '', `#/nomina/${props.id}/empleado/${props.contratoId}?pago=${q}`)
 }
 
-onMounted(async () => {
-  await empresa.cargar()
+async function cargar() {
   nomina.value = await obtenerNomina(props.id)
   fila.value = await obtenerEmpleadoNomina(props.id, props.contratoId)
   if (fila.value) lineas.value = await lineasDeEmpleados([fila.value.id])
+}
+
+onMounted(async () => {
+  await empresa.cargar()
+  await cargar()
   cargando.value = false
 })
+
+// --- Editar a mano un valor calculado (solo en borrador)
+const { notificar } = useNotificacion()
+const editable = computed(() => nomina.value?.estado === 'borrador' && useAuthStore().puede('nomina', 'editar'))
+const editando = ref<NominaLinea | null>(null)
+const dialogoEditar = ref(false)
+const guardandoValor = ref(false)
+const errorValor = ref('')
+const hayEditados = computed(() => lineas.value.some((l) => l.valorCalculado != null))
+
+function editar(l: NominaLinea) {
+  editando.value = l
+  errorValor.value = ''
+  dialogoEditar.value = true
+}
+
+async function guardarValor(valor: number | null) {
+  if (!editando.value) return
+  guardandoValor.value = true
+  errorValor.value = ''
+  try {
+    await editarValorNomina(editando.value.id, valor)
+    await cargar()
+    dialogoEditar.value = false
+    notificar(valor === null ? 'Se volvió al valor calculado' : 'Valor cambiado; los totales se actualizaron')
+  } catch (e) {
+    errorValor.value = mensajeError(e)
+  } finally {
+    guardandoValor.value = false
+  }
+}
 
 const de = (tipo: NominaLinea['tipo']) => lineas.value.filter((l) => l.tipo === tipo)
 const total = (tipo: NominaLinea['tipo']) => de(tipo).reduce((s, l) => s + l.valor, 0)
@@ -129,6 +169,13 @@ function etiquetaDias(l: NominaLinea) {
       </v-card-text>
     </v-card>
 
+    <v-alert v-if="editable && recibo !== 'primera'" type="info" variant="tonal" density="compact" class="no-imprimir">
+      Nómina en borrador: si es un caso excepcional, puedes cambiar un valor con el lápiz. Se guarda el valor calculado y el cambio queda en la actividad.
+    </v-alert>
+    <v-alert v-else-if="editable && hayEditados" type="warning" variant="tonal" density="compact" class="no-imprimir">
+      Este empleado tiene valores editados a mano: se ven en la 2.ª quincena.
+    </v-alert>
+
     <v-card v-if="recibo === 'primera'">
       <v-card-text>
         <div class="d-flex justify-space-between ga-2 py-1">
@@ -154,28 +201,33 @@ function etiquetaDias(l: NominaLinea) {
     <v-card v-else>
       <v-card-item title="Devengado" />
       <v-card-text class="pt-0">
-        <div v-for="l in de('devengo')" :key="l.id" class="py-1">
-          <div class="d-flex justify-space-between">
-            <span>{{ NOMBRES_CONCEPTO[l.concepto] }}{{ etiquetaDias(l) }}</span>
-            <span>{{ formatearPesos(l.valor) }}</span>
-          </div>
-          <div v-if="verDetalle" class="text-body-small text-medium-emphasis">
-            {{ l.explicacion }}{{ l.pagador && l.pagador !== 'empleador' ? ` · ${NOMBRES_PAGADOR[l.pagador]}` : '' }}
-          </div>
-        </div>
+        <LineaValor
+          v-for="l in de('devengo')"
+          :key="l.id"
+          :etiqueta="`${NOMBRES_CONCEPTO[l.concepto]}${etiquetaDias(l)}`"
+          :valor="l.valor"
+          :valor-calculado="l.valorCalculado"
+          :editable="editable"
+          :detalle="verDetalle ? `${l.explicacion}${l.pagador && l.pagador !== 'empleador' ? ` · ${NOMBRES_PAGADOR[l.pagador]}` : ''}` : null"
+          @editar="editar(l)"
+        />
         <v-divider class="my-2" />
         <div class="d-flex justify-space-between font-weight-medium"><span>Total devengado</span><span>{{ formatearPesos(total('devengo')) }}</span></div>
       </v-card-text>
 
       <v-card-item title="Deducciones" class="pt-0" />
       <v-card-text class="pt-0">
-        <div v-for="l in de('deduccion')" :key="l.id" class="py-1">
-          <div class="d-flex justify-space-between">
-            <span>{{ NOMBRES_CONCEPTO[l.concepto] }}{{ l.porcentaje ? ` (${l.porcentaje.toLocaleString('es-CO')} %)` : '' }}</span>
-            <span>− {{ formatearPesos(l.valor) }}</span>
-          </div>
-          <div v-if="verDetalle" class="text-body-small text-medium-emphasis">{{ l.explicacion }}</div>
-        </div>
+        <LineaValor
+          v-for="l in de('deduccion')"
+          :key="l.id"
+          :etiqueta="`${NOMBRES_CONCEPTO[l.concepto]}${l.porcentaje ? ` (${l.porcentaje.toLocaleString('es-CO')} %)` : ''}`"
+          :valor="l.valor"
+          signo="− "
+          :valor-calculado="l.valorCalculado"
+          :editable="editable"
+          :detalle="verDetalle ? l.explicacion : null"
+          @editar="editar(l)"
+        />
         <div v-if="!de('deduccion').length" class="text-medium-emphasis">Sin deducciones</div>
         <v-divider class="my-2" />
         <div class="d-flex justify-space-between font-weight-medium"><span>Total deducciones</span><span>− {{ formatearPesos(total('deduccion')) }}</span></div>
@@ -199,6 +251,18 @@ function etiquetaDias(l: NominaLinea) {
       </v-card-text>
     </v-card>
 
+    <DialogoEditarValor
+      v-if="editando"
+      v-model="dialogoEditar"
+      :concepto="NOMBRES_CONCEPTO[editando.concepto]"
+      :valor="editando.valor"
+      :valor-calculado="editando.valorCalculado"
+      :guardando="guardandoValor"
+      :error="errorValor"
+      @guardar="guardarValor"
+      @restaurar="guardarValor(null)"
+    />
+
     <div class="firma mt-6 d-none d-print-flex">
       <div>
         <div class="linea" />
@@ -218,16 +282,28 @@ function etiquetaDias(l: NominaLinea) {
       <v-card-item title="Para la empresa" subtitle="No se descuenta al empleado" />
       <v-card-text class="pt-0">
         <div class="text-title-small mb-1">Aportes</div>
-        <div v-for="l in de('aporte_empleador')" :key="l.id" class="py-1">
-          <div class="d-flex justify-space-between"><span>{{ NOMBRES_CONCEPTO[l.concepto] }}</span><span>{{ formatearPesos(l.valor) }}</span></div>
-          <div v-if="verDetalle" class="text-body-small text-medium-emphasis">{{ l.explicacion }}</div>
-        </div>
+        <LineaValor
+          v-for="l in de('aporte_empleador')"
+          :key="l.id"
+          :etiqueta="NOMBRES_CONCEPTO[l.concepto]"
+          :valor="l.valor"
+          :valor-calculado="l.valorCalculado"
+          :editable="editable"
+          :detalle="verDetalle ? l.explicacion : null"
+          @editar="editar(l)"
+        />
         <div v-if="fila.exonerado" class="text-body-small text-medium-emphasis">Exonerado de salud de la empresa, ICBF y SENA (art. 114-1 E.T.).</div>
         <div class="text-title-small mt-3 mb-1">Provisiones del mes (informativo)</div>
-        <div v-for="l in de('provision')" :key="l.id" class="py-1">
-          <div class="d-flex justify-space-between"><span>{{ NOMBRES_CONCEPTO[l.concepto] }}</span><span>{{ formatearPesos(l.valor) }}</span></div>
-          <div v-if="verDetalle" class="text-body-small text-medium-emphasis">{{ l.explicacion }}</div>
-        </div>
+        <LineaValor
+          v-for="l in de('provision')"
+          :key="l.id"
+          :etiqueta="NOMBRES_CONCEPTO[l.concepto]"
+          :valor="l.valor"
+          :valor-calculado="l.valorCalculado"
+          :editable="editable"
+          :detalle="verDetalle ? l.explicacion : null"
+          @editar="editar(l)"
+        />
         <div v-if="fila.ibc" class="text-body-small text-medium-emphasis mt-3">
           IBC salud y pensión {{ formatearPesos(fila.ibc.saludPension) }} · ARL {{ formatearPesos(fila.ibc.arl) }} · parafiscales {{ formatearPesos(fila.ibc.parafiscales) }}
         </div>

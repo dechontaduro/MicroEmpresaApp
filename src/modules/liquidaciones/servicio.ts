@@ -6,9 +6,11 @@ import {
   type ConceptoPago,
   type GrupoLiquidacion,
   type NovedadNomina,
+  type PagoPrestacion,
   type ParametrosNomina,
   type ResultadoLiquidacion,
 } from '@/core/nomina-engine'
+import { aplicarEditados, clavesDeLineas, totalesDeLineas, validarValorEditado, valoresEditados } from '@/core/nomina-engine/editados'
 import { enTransaccion } from '@/core/db/transaccion'
 import { ErrorNegocio, exigirSinErrores } from '@/core/utils/errores'
 import { hoyIso, partesFecha, sumarDias } from '@/core/utils/fechas'
@@ -19,18 +21,24 @@ import { obtenerEmpleado } from '@/modules/empleados/repository'
 import { novedadesDeContrato } from '@/modules/novedades/repository'
 import { obtenerParametros } from '@/modules/parametros/repository'
 import {
+  actualizarTotalesLiquidacion,
+  actualizarValorLineaLiquidacion,
   borrarLiquidacion,
   borrarPago,
   borrarPagosDeLiquidacion,
   diasLaboradosEnNominas,
   insertarLiquidacion,
   insertarPago,
+  lineasDeLiquidacion,
   liquidacionesDeContrato,
+  marcarOficial,
   marcarReemplazada,
+  obtenerLineaLiquidacion,
   obtenerLiquidacion,
   obtenerPago,
   oficialDelAnio,
   pagosParaDescontar,
+  reemplazarCalculo,
   ultimaVersion,
   ultimoMesPagado,
 } from './repository'
@@ -206,6 +214,122 @@ export async function guardarLiquidacion(
       detalle: { contratoId: c.id, tipo: s.tipo, desde: resultado.desde, hasta: resultado.hasta, neto: resultado.totales.neto, version, reemplaza: reemplaza?.id ?? null },
     })
     return id
+  })
+}
+
+// --- Valores editados a mano (casos excepcionales)
+
+const PAGO_DE_CONCEPTO: Partial<Record<string, ConceptoPago>> = {
+  cesantias: 'cesantias',
+  intereses_cesantias: 'intereses_cesantias',
+  prima: 'prima',
+  vacaciones_compensadas: 'vacaciones',
+}
+
+/**
+ * Prestaciones que quedan pagadas con una liquidación oficial, a partir de
+ * sus líneas (así cuentan los valores editados a mano).
+ */
+export function pagosDeLineas(
+  lineas: readonly { concepto: string; tipo: string; valor: number; dias?: number | null; desde?: string | null; hasta?: string | null }[],
+): PagoPrestacion[] {
+  const pagos: PagoPrestacion[] = []
+  for (const l of lineas) {
+    const concepto = PAGO_DE_CONCEPTO[l.concepto]
+    if (l.tipo !== 'devengo' || !concepto || l.valor <= 0 || !l.desde || !l.hasta) continue
+    pagos.push(concepto === 'vacaciones' ? { concepto, desde: l.desde, hasta: l.hasta, valor: l.valor, dias: l.dias ?? 0 } : { concepto, desde: l.desde, hasta: l.hasta, valor: l.valor })
+  }
+  return pagos
+}
+
+async function simulacionExistente(id: number): Promise<Liquidacion> {
+  const l = await obtenerLiquidacion(id)
+  if (!l) throw new ErrorNegocio('La liquidación no existe.')
+  if (l.estado !== 'simulacion') throw new ErrorNegocio('Solo se pueden cambiar las simulaciones. Para corregir una oficial, vuelve a liquidar y guárdala como simulación.')
+  return l
+}
+
+/**
+ * Cambia a mano un valor calculado de una simulación o, con `valor` null,
+ * vuelve al calculado. Los totales se rehacen con las líneas; queda en la actividad.
+ */
+export async function editarValorLiquidacion(lineaId: number, valor: number | null) {
+  const linea = await obtenerLineaLiquidacion(lineaId)
+  if (!linea) throw new ErrorNegocio('El valor no existe.')
+  const l = await simulacionExistente(linea.liquidacionId)
+  if (valor !== null) {
+    const error = validarValorEditado(valor)
+    if (error) throw new ErrorNegocio(error)
+  }
+  const calculado = linea.valorCalculado ?? linea.valor
+  const nuevo = valor ?? calculado
+  if (nuevo === linea.valor) return
+  const valorCalculado = nuevo === calculado ? null : calculado
+  const t = totalesDeLineas((await lineasDeLiquidacion(l.id)).map((x) => (x.id === lineaId ? { ...x, valor: nuevo } : x)))
+  await enTransaccion(async () => {
+    await actualizarValorLineaLiquidacion(lineaId, nuevo, valorCalculado)
+    await actualizarTotalesLiquidacion(l.id, { devengado: t.devengado, deducciones: t.deducciones, neto: t.neto, aportesEmpleador: t.aportesEmpleador })
+    await registrarAuditoria({
+      modulo: 'liquidaciones',
+      accion: valorCalculado === null ? 'restaurar_valor' : 'editar_valor',
+      entidad: 'liquidacion',
+      entidadId: l.id,
+      detalle: { contratoId: l.contratoId, empleado: l.nombre, concepto: linea.concepto, periodo: linea.periodo, tipo: linea.tipo, calculado, anterior: linea.valor, nuevo },
+    })
+  })
+}
+
+/**
+ * Convierte una simulación guardada en la liquidación oficial, con sus
+ * valores editados. Antes la recalcula: si los datos cambiaron desde que se
+ * guardó, la actualiza (conservando lo editado) y pide revisarla.
+ */
+export async function oficializarSimulacion(id: number): Promise<void> {
+  const l = await simulacionExistente(id)
+  const { resultado, reemplaza } = await simularLiquidacion({
+    contratoId: l.contratoId,
+    tipo: l.tipo,
+    desde: l.desde,
+    hasta: l.hasta,
+    incluir: l.incluir,
+    salarioDesde: l.salarioDesde,
+  })
+  const guardadas = await lineasDeLiquidacion(id)
+  const firma = (lineas: readonly { tipo: string; concepto: string; periodo?: string | null; valor: number; valorCalculado?: number | null }[]) =>
+    clavesDeLineas(lineas)
+      .map((k, i) => `${k}=${lineas[i]!.valorCalculado ?? lineas[i]!.valor}`)
+      .join(';')
+  const antes = firma(guardadas)
+  const ahora = firma(resultado.lineas)
+
+  const lineas = resultado.lineas as (ResultadoLiquidacion['lineas'][number] & { valorCalculado?: number | null })[]
+  const { aplicados, descartados } = aplicarEditados(lineas, valoresEditados(guardadas))
+  if (descartados.length)
+    resultado.avisos.push(`${descartados.length === 1 ? 'Un valor editado a mano ya no aplica' : `${descartados.length} valores editados a mano ya no aplican`} con el nuevo cálculo y se descartó.`)
+  const t = totalesDeLineas(lineas)
+  resultado.totales = { devengado: t.devengado, deducciones: t.deducciones, neto: t.neto, aportesEmpleador: t.aportesEmpleador }
+
+  if (antes !== ahora) {
+    await enTransaccion(() => reemplazarCalculo(id, resultado))
+    throw new ErrorNegocio('Los datos cambiaron desde que se guardó la simulación (novedades, salarios o pagos). Ya se recalculó conservando los valores editados: revísala y vuelve a oficializarla.')
+  }
+
+  await enTransaccion(async () => {
+    if (reemplaza) {
+      await borrarPagosDeLiquidacion(reemplaza.id)
+      await marcarReemplazada(reemplaza.id)
+    }
+    const version = (await ultimaVersion(l.contratoId, l.anio)) + 1
+    await marcarOficial(id, version)
+    for (const p of pagosDeLineas(lineas))
+      await insertarPago({ contratoId: l.contratoId, concepto: p.concepto, desde: p.desde, hasta: p.hasta, valor: p.valor, dias: p.dias ?? null, fechaPago: null, origen: 'liquidacion', liquidacionId: id, nominaId: null, nota: null })
+    await registrarAuditoria({
+      modulo: 'liquidaciones',
+      accion: 'oficializar',
+      entidad: 'liquidacion',
+      entidadId: id,
+      detalle: { contratoId: l.contratoId, tipo: l.tipo, desde: l.desde, hasta: l.hasta, neto: t.neto, version, reemplaza: reemplaza?.id ?? null, valoresEditados: aplicados },
+    })
   })
 }
 

@@ -91,6 +91,8 @@ export const nominaLineas = sqliteTable(
     concepto: text('concepto').$type<Concepto>().notNull(),
     tipo: text('tipo').$type<TipoLinea>().notNull(),
     valor: integer('valor').notNull(),
+    /** Si el usuario cambió el valor a mano, el que había calculado el motor; null si no se editó. */
+    valorCalculado: integer('valor_calculado'),
     dias: real('dias'),
     base: real('base'),
     porcentaje: real('porcentaje'),

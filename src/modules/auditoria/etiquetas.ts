@@ -1,4 +1,7 @@
 import { MODULOS } from '@/core/permisos'
+import { formatearPesos } from '@/core/utils/dinero'
+import { nombreConcepto } from '@/modules/liquidaciones/etiquetas'
+import type { ConceptoLiquidacion } from '@/core/nomina-engine'
 
 const ACCIONES: Record<string, string> = {
   ingreso: 'Ingresó',
@@ -29,6 +32,8 @@ const ACCIONES: Record<string, string> = {
   oficializar: 'Liquidó oficialmente',
   registrar_pago: 'Registró un pago de prestaciones del',
   eliminar_pago: 'Borró un pago de prestaciones del',
+  editar_valor: 'Editó a mano un valor de',
+  restaurar_valor: 'Volvió al valor calculado en',
 }
 
 const ENTIDADES: Record<string, string> = {
@@ -47,7 +52,32 @@ export function etiquetaModulo(modulo: string): string {
   return MODULOS[modulo as keyof typeof MODULOS] ?? modulo
 }
 
-export function describirEvento(e: { accion: string; entidad: string | null; entidadId: string | null }): string {
+interface DetalleValor {
+  empleado?: string
+  concepto?: string
+  periodo?: string | null
+  calculado?: number
+  anterior?: number
+  nuevo?: number
+}
+
+/** Qué valor se cambió: "Salario de Ana Pérez: $ 1.000.000 → $ 1.200.000 (calculado $ 1.000.000)". */
+function describirValor(d: DetalleValor, restaurado: boolean): string {
+  if (!d.concepto) return ''
+  const concepto = `${nombreConcepto(d.concepto as ConceptoLiquidacion) ?? d.concepto}${d.periodo ? ` (${d.periodo})` : ''}`
+  const quien = d.empleado ? ` de ${d.empleado}` : ''
+  if (restaurado) return `: ${concepto}${quien} quedó en ${formatearPesos(d.nuevo)}`
+  return `: ${concepto}${quien}, ${formatearPesos(d.anterior)} → ${formatearPesos(d.nuevo)} (calculado ${formatearPesos(d.calculado)})`
+}
+
+export function describirEvento(e: { accion: string; entidad: string | null; entidadId: string | null; detalle?: unknown }): string {
+  const base = describirAccion(e)
+  if ((e.accion === 'editar_valor' || e.accion === 'restaurar_valor') && e.detalle && typeof e.detalle === 'object')
+    return base + describirValor(e.detalle as DetalleValor, e.accion === 'restaurar_valor')
+  return base
+}
+
+function describirAccion(e: { accion: string; entidad: string | null; entidadId: string | null }): string {
   const accion = ACCIONES[e.accion] ?? e.accion
   // "Cambió su contraseña" ya dice sobre quién fue la acción.
   if (!e.entidad || e.accion === 'cambiar_clave') return accion

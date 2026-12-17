@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ConceptoLiquidacion } from '@/core/nomina-engine'
+import LineaValor from '@/core/components/LineaValor.vue'
 import { formatearPesos } from '@/core/utils/dinero'
 import { formatearFecha } from '@/core/utils/fechas'
 import { CONCEPTOS_PRESTACION, nombreConcepto } from '../etiquetas'
 
 /** Detalle de una liquidación (calculada o guardada), agrupado por secciones. */
-interface Linea {
+export interface Linea {
+  id?: number
+  valorCalculado?: number | null
   concepto: ConceptoLiquidacion
   tipo: 'devengo' | 'deduccion' | 'aporte_empleador'
   valor: number
@@ -24,7 +27,10 @@ const props = defineProps<{
   dias: number
   diasVacacionesPendientes: number
   verDetalle: boolean
+  /** Muestra el lápiz para cambiar a mano los valores (solo simulaciones guardadas). */
+  editable?: boolean
 }>()
+const emit = defineEmits<{ editar: [linea: Linea] }>()
 
 const salario = computed(() => props.lineas.filter((l) => l.tipo === 'devengo' && !CONCEPTOS_PRESTACION.includes(l.concepto)))
 const prestaciones = computed(() => props.lineas.filter((l) => l.tipo === 'devengo' && CONCEPTOS_PRESTACION.includes(l.concepto)))
@@ -56,14 +62,19 @@ function etiqueta(l: Linea) {
 
       <template v-for="s in secciones" :key="s.titulo">
         <div class="text-title-small mt-3 mb-1">{{ s.titulo }}</div>
-        <div v-for="(l, i) in s.lineas" :key="i" class="py-1">
-          <div class="d-flex justify-space-between ga-2">
-            <span>{{ etiqueta(l) }}</span>
-            <span class="text-no-wrap">{{ s.signo }}{{ formatearPesos(l.valor) }}</span>
-          </div>
+        <LineaValor
+          v-for="(l, i) in s.lineas"
+          :key="l.id ?? i"
+          :etiqueta="etiqueta(l)"
+          :valor="l.valor"
+          :signo="s.signo"
+          :valor-calculado="l.valorCalculado"
+          :editable="editable && l.id !== undefined"
+          :detalle="verDetalle ? l.explicacion : null"
+          @editar="emit('editar', l)"
+        >
           <div v-if="l.descontado && !verDetalle" class="text-body-small text-medium-emphasis">Se descontaron {{ formatearPesos(l.descontado) }} ya pagados</div>
-          <div v-if="verDetalle" class="text-body-small text-medium-emphasis">{{ l.explicacion }}</div>
-        </div>
+        </LineaValor>
       </template>
       <div v-if="!secciones.length" class="text-medium-emphasis">No hay valores por liquidar.</div>
 
@@ -77,10 +88,16 @@ function etiqueta(l: Linea) {
 
       <template v-if="aportes.length">
         <div class="text-title-small mt-4 mb-1">Aportes de la empresa <span class="text-medium-emphasis text-body-small">(no se descuentan)</span></div>
-        <div v-for="(l, i) in aportes" :key="i" class="py-1">
-          <div class="d-flex justify-space-between"><span>{{ etiqueta(l) }}</span><span>{{ formatearPesos(l.valor) }}</span></div>
-          <div v-if="verDetalle" class="text-body-small text-medium-emphasis">{{ l.explicacion }}</div>
-        </div>
+        <LineaValor
+          v-for="(l, i) in aportes"
+          :key="l.id ?? i"
+          :etiqueta="etiqueta(l)"
+          :valor="l.valor"
+          :valor-calculado="l.valorCalculado"
+          :editable="editable && l.id !== undefined"
+          :detalle="verDetalle ? l.explicacion : null"
+          @editar="emit('editar', l)"
+        />
       </template>
     </v-card-text>
   </v-card>

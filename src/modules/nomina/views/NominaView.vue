@@ -117,6 +117,8 @@ function etiquetaMonto(f: NominaEmpleado) {
 const conError = computed(() => filas.value.filter((f) => f.error))
 /** Valor sin el signo $, para que la tabla quepa en el celular. */
 const miles = (v: number) => v.toLocaleString('es-CO')
+/** Cuántos valores de un empleado se editaron a mano. */
+const editadosDe = (nominaEmpleadoId: number) => lineas.value.filter((l) => l.nominaEmpleadoId === nominaEmpleadoId && l.valorCalculado != null).length
 
 /** PILA por subsistema: lo que se descuenta a los empleados (deducciones) y lo que pone la empresa (aportes). */
 const pila = computed(() => {
@@ -341,7 +343,7 @@ const TEXTOS_CONFIRMAR = {
     </v-dialog>
 
     <v-card>
-      <v-card-item prepend-icon="mdi-account-cash-outline" title="Empleados" />
+      <v-card-item prepend-icon="mdi-account-cash-outline" title="Empleados" :subtitle="borrador && puedeEditar ? 'Para cambiar a mano un valor calculado, abre el empleado' : undefined" />
       <v-list lines="two" class="pt-0">
         <template v-for="(f, i) in filas" :key="f.id">
           <v-divider v-if="i > 0" />
@@ -352,6 +354,10 @@ const TEXTOS_CONFIRMAR = {
             </v-list-item-subtitle>
             <div v-if="f.error" class="text-body-small text-error mt-1">{{ f.error }}</div>
             <div v-else-if="f.avisos.length" class="text-body-small text-warning mt-1">{{ f.avisos.join(' ') }}</div>
+            <div v-if="editadosDe(f.id)" class="text-body-small text-warning mt-1">
+              <v-icon size="14">mdi-pencil-circle</v-icon>
+              {{ editadosDe(f.id) === 1 ? '1 valor editado a mano' : `${editadosDe(f.id)} valores editados a mano` }}
+            </div>
             <div v-if="borrador && puedeEditar && esPorDias(f)" class="d-flex align-center ga-2 mt-2" @click.prevent.stop>
               <v-text-field
                 v-model.number="diasEditados[f.contratoId]"

@@ -27,6 +27,7 @@ function icono(accion: string) {
   if (accion.includes('fallido') || accion === 'bloqueo') return { icono: 'mdi-alert-circle-outline', color: 'error' }
   if (accion === 'ingreso' || accion === 'salida') return { icono: 'mdi-login', color: 'primary' }
   if (accion.includes('clave')) return { icono: 'mdi-key-outline', color: 'warning' }
+  if (accion === 'editar_valor' || accion === 'restaurar_valor') return { icono: 'mdi-pencil-circle-outline', color: 'warning' }
   return { icono: 'mdi-pencil-outline', color: 'secondary' }
 }
 </script>
@@ -44,7 +45,7 @@ function icono(accion: string) {
               <v-icon size="20">{{ icono(e.accion).icono }}</v-icon>
             </v-avatar>
           </template>
-          <v-list-item-title>{{ describirEvento(e) }}</v-list-item-title>
+          <v-list-item-title class="text-wrap">{{ describirEvento(e) }}</v-list-item-title>
           <v-list-item-subtitle>
             {{ new Date(e.fecha).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' }) }}
             · {{ e.usuario ? `@${e.usuario}` : 'Sin sesión' }} · {{ etiquetaModulo(e.modulo) }}

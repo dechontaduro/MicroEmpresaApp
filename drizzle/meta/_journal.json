@@ -71,6 +71,13 @@
       "when": 1797473268544,
       "tag": "0009_logo_empresa",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797475264227,
+      "tag": "0010_valores_editados",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
-import { calcularNominaMes, ErrorNomina, alPeso, type NovedadNomina, type ResultadoNomina } from '@/core/nomina-engine'
+import { calcularNominaMes, ErrorNomina, alPeso, type LineaNomina, type NovedadNomina, type ResultadoNomina } from '@/core/nomina-engine'
+import { aplicarEditados, totalesDeLineas, validarValorEditado, valoresEditados } from '@/core/nomina-engine/editados'
 import { primerDiaMes, ultimoDiaMes } from '@/core/nomina-engine/dias'
 import { enTransaccion } from '@/core/db/transaccion'
 import { ErrorNegocio } from '@/core/utils/errores'
@@ -15,6 +16,8 @@ import { borrarPagosDeNomina, fijarFechaPagosDeNomina, insertarPago } from '@/mo
 import { primaParaNomina, type PrimaNomina } from '@/modules/liquidaciones/servicio'
 import {
   actualizarPagos,
+  actualizarTotalesEmpleado,
+  actualizarValorLinea,
   borrarEmpleadosDeNomina,
   borrarNomina,
   buscarNominaMes,
@@ -22,7 +25,9 @@ import {
   fijarEstado,
   insertarEmpleadoNomina,
   insertarNomina,
+  lineasDeEmpleados,
   marcarCalculada,
+  obtenerLineaNomina,
   obtenerNomina,
   type FilaEmpleadoNomina,
 } from './repository'
@@ -42,11 +47,21 @@ export interface PrimeraQuincena {
  * del 15, todo se paga en la segunda.
  */
 export function calcularPrimeraQuincena(r: ResultadoNomina, auxilioEnPrimera = true): PrimeraQuincena {
-  if (Number(r.desde.slice(8, 10)) > 15) return { pago: 0, auxilio: 0 }
-  const valor = (concepto: string) => r.lineas.filter((l) => l.concepto === concepto).reduce((s, l) => s + l.valor, 0)
+  return primeraDesdeLineas(r.lineas, r.totales.neto, r.desde, auxilioEnPrimera)
+}
+
+/** Igual que calcularPrimeraQuincena, a partir de las líneas guardadas (p. ej. con valores editados). */
+export function primeraDesdeLineas(
+  lineas: readonly { tipo: string; concepto: string; valor: number }[],
+  neto: number,
+  desde: string,
+  auxilioEnPrimera = true,
+): PrimeraQuincena {
+  if (Number(desde.slice(8, 10)) > 15) return { pago: 0, auxilio: 0 }
+  const valor = (concepto: string) => lineas.filter((l) => l.tipo === 'devengo' && l.concepto === concepto).reduce((s, l) => s + l.valor, 0)
   // Se redondea el total (no cada mitad) para no pagar un peso de más.
   const auxilioMes = auxilioEnPrimera ? valor('auxilio_transporte') : 0
-  const pago = Math.max(0, Math.min(r.totales.neto, alPeso((valor('salario') + auxilioMes) / 2)))
+  const pago = Math.max(0, Math.min(neto, alPeso((valor('salario') + auxilioMes) / 2)))
   return { pago, auxilio: Math.min(alPeso(auxilioMes / 2), pago) }
 }
 
@@ -172,6 +187,29 @@ function agregarPrima(r: ResultadoNomina, prima: PrimaNomina) {
   r.totales.neto += prima.valor
 }
 
+/**
+ * Pasa al cálculo nuevo los valores que el usuario había editado a mano y
+ * rehace los totales (y la primera quincena, si aún no se pagó).
+ */
+function conservarEditados(f: FilaEmpleadoNomina, editados: Map<string, number> | undefined, recalcularPrimera: boolean, auxilioEnPrimera: boolean) {
+  const r = f.resultado
+  if (!r || !editados?.size) return
+  const lineas = r.lineas as (LineaNomina & { valorCalculado?: number | null })[]
+  const { aplicados, descartados } = aplicarEditados(lineas, editados)
+  if (descartados.length)
+    r.avisos.push(`${descartados.length === 1 ? 'Un valor editado a mano ya no aplica' : `${descartados.length} valores editados a mano ya no aplican`} con el nuevo cálculo y se descartó.`)
+  if (!aplicados) return
+  const t = totalesDeLineas(lineas)
+  r.totales = { ...t, costoTotal: t.devengado + t.aportesEmpleador + t.provisiones }
+  const prima = lineas.find((l) => l.tipo === 'devengo' && l.concepto === 'prima')
+  if (f.prima && prima) f.prima.valor = prima.valor
+  if (recalcularPrimera && f.periodicidadPago === 'quincenal') {
+    const p = primeraDesdeLineas(lineas, t.neto, r.desde, auxilioEnPrimera)
+    f.pagoPrimeraQuincena = p.pago
+    f.auxilioPrimeraQuincena = p.auxilio
+  }
+}
+
 async function guardarCalculo(nominaId: number, filas: FilaEmpleadoNomina[]) {
   await borrarEmpleadosDeNomina(nominaId)
   for (const f of filas) await insertarEmpleadoNomina(nominaId, f)
@@ -216,7 +254,14 @@ export async function recalcularNomina(id: number, diasLaborados: Record<number,
   const dias = new Map<number, number | null>(previos.map((p) => [p.contratoId, p.diasLaborados]))
   for (const [contratoId, valor] of Object.entries(diasLaborados)) dias.set(Number(contratoId), valor)
   const primeraFija = n.primeraPagada ? new Map(previos.map((p) => [p.contratoId, { pago: p.pagoPrimeraQuincena, auxilio: p.auxilioPrimeraQuincena }])) : null
+  // Los valores editados a mano se conservan al volver a calcular.
+  const lineasPrevias = await lineasDeEmpleados(previos.map((p) => p.id))
+  const editados = new Map(previos.map((p) => [p.contratoId, valoresEditados(lineasPrevias.filter((l) => l.nominaEmpleadoId === p.id))]))
   const filas = await calcularMes(n.anio, n.mes, dias, primeraFija, n.incluyePrima)
+  if ([...editados.values()].some((m) => m.size)) {
+    const auxilioEnPrimera = (await obtenerEmpresa())?.auxilioPrimeraQuincena ?? true
+    for (const f of filas) conservarEditados(f, editados.get(f.contratoId), !primeraFija, auxilioEnPrimera)
+  }
   await enTransaccion(() => guardarCalculo(id, filas))
   return filas
 }
@@ -294,7 +339,7 @@ export async function cerrarNomina(id: number, usuarioId: number | null) {
     await fijarEstado(id, 'cerrada', usuarioId)
     // La prima queda registrada como pagada: las liquidaciones del semestre la descuentan.
     for (const f of filas)
-      if (f.prima)
+      if (f.prima && f.prima.valor > 0)
         await insertarPago({
           contratoId: f.contratoId,
           concepto: 'prima',
@@ -314,6 +359,52 @@ export async function cerrarNomina(id: number, usuarioId: number | null) {
       entidad: 'nomina',
       entidadId: claveAuditoria(n),
       detalle: { nominaId: id, neto: filas.reduce((s, f) => s + (f.resultado?.totales.neto ?? 0), 0) },
+    })
+  })
+}
+
+/**
+ * Cambia a mano un valor calculado de la nómina (caso excepcional) o, con
+ * `valor` null, vuelve al calculado. Solo en borrador. Los totales del
+ * empleado se rehacen con las líneas; queda en la actividad.
+ */
+export async function editarValorNomina(lineaId: number, valor: number | null) {
+  const datos = await obtenerLineaNomina(lineaId)
+  if (!datos) throw new ErrorNegocio('El valor no existe.')
+  const { linea, fila } = datos
+  const n = await nominaEnBorrador(fila.nominaId)
+  if (valor !== null) {
+    const error = validarValorEditado(valor)
+    if (error) throw new ErrorNegocio(error)
+  }
+  const calculado = linea.valorCalculado ?? linea.valor
+  const nuevo = valor ?? calculado
+  if (nuevo === linea.valor) return
+  const valorCalculado = nuevo === calculado ? null : calculado
+
+  const lineas = (await lineasDeEmpleados([fila.id])).map((l) => (l.id === lineaId ? { ...l, valor: nuevo, valorCalculado } : l))
+  const t = totalesDeLineas(lineas)
+  let primera: PrimeraQuincena = { pago: fila.pagoPrimeraQuincena, auxilio: fila.auxilioPrimeraQuincena }
+  if (!n.primeraPagada && fila.periodicidadPago === 'quincenal' && fila.desde)
+    primera = primeraDesdeLineas(lineas, t.neto, fila.desde, (await obtenerEmpresa())?.auxilioPrimeraQuincena ?? true)
+
+  await enTransaccion(async () => {
+    await actualizarValorLinea(lineaId, nuevo, valorCalculado)
+    await actualizarTotalesEmpleado(fila.id, {
+      devengado: t.devengado,
+      deducciones: t.deducciones,
+      neto: t.neto,
+      aportesEmpleador: t.aportesEmpleador,
+      provisiones: t.provisiones,
+      pagoPrimeraQuincena: primera.pago,
+      auxilioPrimeraQuincena: primera.auxilio,
+    })
+    await registrarAuditoria({
+      modulo: 'nomina',
+      accion: valorCalculado === null ? 'restaurar_valor' : 'editar_valor',
+      entidad: 'nomina',
+      entidadId: claveAuditoria(n),
+      detalle: { nominaId: n.id, contratoId: fila.contratoId, empleado: fila.nombre, concepto: linea.concepto, tipo: linea.tipo, calculado, anterior: linea.valor, nuevo },
     })
   })
 }

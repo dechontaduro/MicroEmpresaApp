@@ -64,6 +64,8 @@ export const liquidacionLineas = sqliteTable(
     concepto: text('concepto').notNull().$type<ConceptoLiquidacion>(),
     tipo: text('tipo', { enum: ['devengo', 'deduccion', 'aporte_empleador'] }).notNull(),
     valor: integer('valor').notNull(),
+    /** Si el usuario cambió el valor a mano, el que había calculado el motor; null si no se editó. */
+    valorCalculado: integer('valor_calculado'),
     dias: real('dias'),
     base: integer('base'),
     periodo: text('periodo'),

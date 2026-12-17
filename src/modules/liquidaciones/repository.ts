@@ -82,14 +82,22 @@ export async function insertarLiquidacion(d: DatosNuevaLiquidacion, r: Resultado
     })
     .returning({ id: liquidaciones.id })
     .get()
+  await insertarLineasLiquidacion(fila.id, r.lineas)
+  return fila.id
+}
+
+type LineaParaGuardar = ResultadoLiquidacion['lineas'][number] & { valorCalculado?: number | null }
+
+async function insertarLineasLiquidacion(liquidacionId: number, lineas: LineaParaGuardar[]) {
   let orden = 0
-  for (const l of r.lineas)
+  for (const l of lineas)
     await db.insert(liquidacionLineas).values({
-      liquidacionId: fila.id,
+      liquidacionId,
       orden: orden++,
       concepto: l.concepto,
       tipo: l.tipo,
       valor: l.valor,
+      valorCalculado: l.valorCalculado ?? null,
       dias: l.dias ?? null,
       base: l.base ?? null,
       periodo: l.periodo ?? null,
@@ -98,7 +106,41 @@ export async function insertarLiquidacion(d: DatosNuevaLiquidacion, r: Resultado
       descontado: l.descontado ?? null,
       explicacion: l.explicacion,
     })
-  return fila.id
+}
+
+/** Reemplaza el cálculo guardado de una liquidación (líneas, totales y avisos). */
+export async function reemplazarCalculo(id: number, r: ResultadoLiquidacion) {
+  await db.delete(liquidacionLineas).where(eq(liquidacionLineas.liquidacionId, id))
+  await insertarLineasLiquidacion(id, r.lineas)
+  await db
+    .update(liquidaciones)
+    .set({
+      dias: r.dias,
+      diasVacacionesPendientes: r.diasVacacionesPendientes,
+      devengado: r.totales.devengado,
+      deducciones: r.totales.deducciones,
+      neto: r.totales.neto,
+      aportesEmpleador: r.totales.aportesEmpleador,
+      avisos: r.avisos,
+    })
+    .where(eq(liquidaciones.id, id))
+}
+
+export async function obtenerLineaLiquidacion(id: number): Promise<LiquidacionLinea | null> {
+  return (await db.select().from(liquidacionLineas).where(eq(liquidacionLineas.id, id)).get()) ?? null
+}
+
+export async function actualizarValorLineaLiquidacion(id: number, valor: number, valorCalculado: number | null) {
+  await db.update(liquidacionLineas).set({ valor, valorCalculado }).where(eq(liquidacionLineas.id, id))
+}
+
+export async function actualizarTotalesLiquidacion(id: number, t: Pick<Liquidacion, 'devengado' | 'deducciones' | 'neto' | 'aportesEmpleador'>) {
+  await db.update(liquidaciones).set(t).where(eq(liquidaciones.id, id))
+}
+
+/** Convierte una simulación en la oficial del año. */
+export async function marcarOficial(id: number, version: number) {
+  await db.update(liquidaciones).set({ estado: 'oficial', version }).where(eq(liquidaciones.id, id))
 }
 
 export async function marcarReemplazada(id: number) {

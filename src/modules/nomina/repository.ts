@@ -129,7 +129,7 @@ export async function insertarEmpleadoNomina(nominaId: number, f: FilaEmpleadoNo
   return id
 }
 
-async function insertarLineas(nominaEmpleadoId: number, lineas: LineaNomina[]) {
+async function insertarLineas(nominaEmpleadoId: number, lineas: (LineaNomina & { valorCalculado?: number | null })[]) {
   await db.insert(nominaLineas).values(
     lineas.map((l, orden) => ({
       nominaEmpleadoId,
@@ -137,6 +137,7 @@ async function insertarLineas(nominaEmpleadoId: number, lineas: LineaNomina[]) {
       concepto: l.concepto,
       tipo: l.tipo,
       valor: l.valor,
+      valorCalculado: l.valorCalculado ?? null,
       dias: l.dias ?? null,
       base: l.base ?? null,
       porcentaje: l.porcentaje ?? null,
@@ -192,4 +193,26 @@ export async function totalesPorNomina(): Promise<TotalesNominaMes[]> {
     aportesEmpleador: Number(f.aportesEmpleador ?? 0),
     conError: Number(f.conError ?? 0),
   }))
+}
+
+/** Una línea con la fila del empleado a la que pertenece. */
+export async function obtenerLineaNomina(id: number): Promise<{ linea: NominaLinea; fila: NominaEmpleado } | null> {
+  const r = await db
+    .select({ linea: nominaLineas, fila: nominaEmpleados })
+    .from(nominaLineas)
+    .innerJoin(nominaEmpleados, eq(nominaLineas.nominaEmpleadoId, nominaEmpleados.id))
+    .where(eq(nominaLineas.id, id))
+    .get()
+  return r ?? null
+}
+
+export async function actualizarValorLinea(id: number, valor: number, valorCalculado: number | null) {
+  await db.update(nominaLineas).set({ valor, valorCalculado }).where(eq(nominaLineas.id, id))
+}
+
+export async function actualizarTotalesEmpleado(
+  id: number,
+  t: Pick<NominaEmpleado, 'devengado' | 'deducciones' | 'neto' | 'aportesEmpleador' | 'provisiones' | 'pagoPrimeraQuincena' | 'auxilioPrimeraQuincena'>,
+) {
+  await db.update(nominaEmpleados).set(t).where(eq(nominaEmpleados.id, id))
 }

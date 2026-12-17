@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import DialogoEditarValor from '@/core/components/DialogoEditarValor.vue'
 import { useNotificacion } from '@/core/composables/useNotificacion'
 import { mensajeError } from '@/core/utils/errores'
 import { formatearFecha } from '@/core/utils/fechas'
 import { useAuthStore } from '@/modules/auth/store'
 import { useEmpresaStore } from '@/modules/parametros/store'
-import ResumenLiquidacion from '../components/ResumenLiquidacion.vue'
-import { ESTADOS, NOMBRES_GRUPO, NOMBRES_TIPO } from '../etiquetas'
+import ResumenLiquidacion, { type Linea } from '../components/ResumenLiquidacion.vue'
+import { ESTADOS, NOMBRES_GRUPO, NOMBRES_TIPO, nombreConcepto } from '../etiquetas'
 import { lineasDeLiquidacion, liquidacionesDeContrato, obtenerLiquidacion } from '../repository'
 import type { Liquidacion, LiquidacionLinea } from '../schema'
-import { eliminarLiquidacion } from '../servicio'
+import { editarValorLiquidacion, eliminarLiquidacion, oficializarSimulacion } from '../servicio'
 
 const props = defineProps<{ id: number }>()
 const router = useRouter()
@@ -24,6 +25,11 @@ const versiones = ref<Liquidacion[]>([])
 const cargando = ref(true)
 const verDetalle = ref(false)
 const confirmarBorrado = ref(false)
+
+async function cargar() {
+  liquidacion.value = await obtenerLiquidacion(props.id)
+  if (liquidacion.value) lineas.value = await lineasDeLiquidacion(props.id)
+}
 
 onMounted(async () => {
   await empresa.cargar()
@@ -47,6 +53,54 @@ function imprimir() {
   window.print()
 }
 
+// --- Simulaciones: editar valores a mano y oficializar
+const esSimulacion = computed(() => liquidacion.value?.estado === 'simulacion')
+const hayEditados = computed(() => lineas.value.some((l) => l.valorCalculado != null))
+const editando = ref<LiquidacionLinea | null>(null)
+const dialogoEditar = ref(false)
+const guardandoValor = ref(false)
+const errorValor = ref('')
+const confirmarOficial = ref(false)
+const oficializando = ref(false)
+
+function editar(l: Linea) {
+  editando.value = lineas.value.find((x) => x.id === l.id) ?? null
+  errorValor.value = ''
+  dialogoEditar.value = !!editando.value
+}
+
+async function guardarValor(valor: number | null) {
+  if (!editando.value) return
+  guardandoValor.value = true
+  errorValor.value = ''
+  try {
+    await editarValorLiquidacion(editando.value.id, valor)
+    await cargar()
+    dialogoEditar.value = false
+    notificar(valor === null ? 'Se volvió al valor calculado' : 'Valor cambiado; los totales se actualizaron')
+  } catch (e) {
+    errorValor.value = mensajeError(e)
+  } finally {
+    guardandoValor.value = false
+  }
+}
+
+async function oficializar() {
+  oficializando.value = true
+  try {
+    await oficializarSimulacion(props.id)
+    await cargar()
+    notificar('Liquidación guardada como oficial')
+  } catch (e) {
+    // Si los datos cambiaron, la simulación ya se recalculó: se muestra el nuevo cálculo.
+    await cargar()
+    notificar(mensajeError(e), 'error')
+  } finally {
+    oficializando.value = false
+    confirmarOficial.value = false
+  }
+}
+
 async function borrar() {
   try {
     await eliminarLiquidacion(props.id)
@@ -68,6 +122,7 @@ async function borrar() {
   <div v-else class="d-flex flex-column ga-4">
     <div class="d-flex flex-wrap justify-end ga-2 no-imprimir">
       <v-btn v-if="puedeEditar && liquidacion.estado === 'simulacion'" color="error" variant="text" @click="confirmarBorrado = true">Borrar</v-btn>
+      <v-btn v-if="puedeEditar && esSimulacion" color="primary" variant="flat" prepend-icon="mdi-check-decagram-outline" @click="confirmarOficial = true">Oficializar</v-btn>
       <v-btn v-if="puedeEditar" variant="tonal" prepend-icon="mdi-refresh" :to="volverALiquidar">Volver a liquidar</v-btn>
       <v-btn variant="tonal" prepend-icon="mdi-printer-outline" @click="imprimir">Imprimir o guardar PDF</v-btn>
     </div>
@@ -101,6 +156,10 @@ async function borrar() {
       Esta versión fue reemplazada{{ liquidacion.reemplazadaEn ? ` el ${new Date(liquidacion.reemplazadaEn).toLocaleDateString('es-CO')}` : '' }}. Se conserva como historial.
     </v-alert>
     <v-alert v-for="a in liquidacion.avisos" :key="a" type="warning" variant="tonal" density="compact" :text="a" class="no-imprimir" />
+    <v-alert v-if="puedeEditar && esSimulacion" type="info" variant="tonal" density="compact" class="no-imprimir">
+      Simulación: si es un caso excepcional, puedes cambiar un valor con el lápiz antes de oficializarla. Se guarda el valor calculado y el cambio queda en la actividad.
+    </v-alert>
+    <v-alert v-else-if="hayEditados" type="warning" variant="tonal" density="compact" class="no-imprimir" text="Esta liquidación tiene valores editados a mano." />
 
     <ResumenLiquidacion
       :lineas="lineas"
@@ -110,7 +169,35 @@ async function borrar() {
       :dias="liquidacion.dias"
       :dias-vacaciones-pendientes="liquidacion.diasVacacionesPendientes"
       :ver-detalle="verDetalle"
+      :editable="puedeEditar && esSimulacion"
+      @editar="editar"
     />
+
+    <DialogoEditarValor
+      v-if="editando"
+      v-model="dialogoEditar"
+      :concepto="nombreConcepto(editando.concepto)"
+      :valor="editando.valor"
+      :valor-calculado="editando.valorCalculado"
+      :guardando="guardandoValor"
+      :error="errorValor"
+      @guardar="guardarValor"
+      @restaurar="guardarValor(null)"
+    />
+
+    <v-dialog v-model="confirmarOficial" max-width="440">
+      <v-card title="¿Oficializar esta liquidación?">
+        <v-card-text>
+          Queda como la liquidación oficial de {{ liquidacion.anio }}{{ hayEditados ? ', con los valores editados a mano' : '' }}, y las prestaciones liquidadas
+          se registran como pagadas. Si ya había una oficial del mismo año, se conserva como versión reemplazada. Antes se recalcula: si algo cambió, verás el nuevo cálculo para revisarlo.
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn :disabled="oficializando" @click="confirmarOficial = false">Cancelar</v-btn>
+          <v-btn color="primary" variant="flat" :loading="oficializando" @click="oficializar">Oficializar</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
     <v-switch v-model="verDetalle" color="primary" inset label="Ver cómo se calculó cada valor" hide-details class="no-imprimir" />
 
     <v-card v-if="versiones.length" class="no-imprimir">

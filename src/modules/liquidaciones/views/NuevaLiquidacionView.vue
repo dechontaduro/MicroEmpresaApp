@@ -214,6 +214,7 @@ async function guardar(estado: 'simulacion' | 'oficial') {
       <v-card v-if="puedeEditar">
         <v-card-text class="d-flex flex-column ga-3">
           <v-text-field v-model="nota" label="Nota (opcional)" hide-details />
+          <div class="text-body-small text-medium-emphasis">¿Un caso excepcional? Guarda la simulación: ahí puedes cambiar a mano un valor y luego oficializarla.</div>
           <div class="d-flex flex-wrap ga-2">
             <v-btn variant="tonal" prepend-icon="mdi-content-save-outline" :loading="guardando" :disabled="calculando" @click="guardar('simulacion')">Guardar simulación</v-btn>
             <v-btn color="primary" variant="flat" prepend-icon="mdi-check-decagram-outline" :disabled="calculando || guardando" @click="confirmarOficial = true">Guardar como oficial</v-btn>
