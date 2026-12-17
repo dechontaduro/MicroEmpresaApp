@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /** Raíz del sitio (./ en el build): los archivos de public/ se piden desde ahí. */
 const baseUrl = import.meta.env.BASE_URL
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
 import { menuPrincipal } from '@/core/router/menu'
 import { TEMA_GUARDADO } from '@/core/plugins/vuetify'
 import { useAuthStore } from '@/modules/auth/store'
+import { useEmpresaStore } from '@/modules/parametros/store'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,7 +25,18 @@ const opcionesBarra = computed(() => {
 const opcionesMas = computed(() => opcionesMenu.value.filter((o) => !opcionesBarra.value.includes(o)))
 const enMas = computed(() => opcionesMas.value.some((o) => o.ruta === rutaMenuActiva.value))
 
-const titulo = computed(() => route.meta.titulo ?? 'MicroEmpresa')
+const empresa = useEmpresaStore()
+onMounted(() => {
+  if (!empresa.cargada) empresa.cargar()
+})
+/** Nombre que se muestra como el de la app: el de la empresa, una vez configurada. */
+const nombreApp = computed(() => empresa.empresa?.nombre?.trim() || 'MicroEmpresa')
+watchEffect(() => {
+  document.title = nombreApp.value
+})
+
+// En el inicio la barra muestra el nombre de la empresa; en las demás, el de la pantalla.
+const titulo = computed(() => (route.path === '/' ? nombreApp.value : (route.meta.titulo ?? nombreApp.value)))
 
 /** Las pantallas que no son una opción del menú (detalles, formularios) muestran "volver". */
 const esPantallaDeMenu = computed(() => menuPrincipal.some((o) => o.ruta === route.path))
@@ -71,7 +83,7 @@ function cambiarTema() {
   <v-navigation-drawer v-if="!mobile" v-model="menuAbierto" :rail="false" width="240">
     <div class="d-flex align-center ga-3 pa-4">
       <v-img :src="`${baseUrl}logo.svg`" width="36" height="36" max-width="36" />
-      <span class="text-title-large font-weight-bold">MicroEmpresa</span>
+      <span class="text-title-large font-weight-bold text-truncate" :title="nombreApp">{{ nombreApp }}</span>
     </div>
     <v-divider />
     <v-list nav density="comfortable" color="primary">

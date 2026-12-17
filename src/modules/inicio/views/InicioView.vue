@@ -86,9 +86,8 @@ async function descargar() {
 <template>
   <div class="d-flex flex-column ga-4">
     <div>
-      <div class="text-headline-small font-weight-bold">
-        {{ empresaStore.empresa ? empresaStore.empresa.nombre : 'Bienvenido' }}
-      </div>
+      <!-- El nombre de la empresa ya se muestra en la barra superior. -->
+      <div v-if="!empresaStore.empresa" class="text-headline-small font-weight-bold">Bienvenido</div>
       <div class="text-medium-emphasis">Gestión de empleados y nómina</div>
     </div>
 
