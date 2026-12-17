@@ -8,7 +8,7 @@ import { conectarGoogle, desconectarGoogle, elegirArchivoDrive, tokenVigente } f
 import { bajar, crearEnDrive, revisar, subir } from './servicio'
 
 /** Días sin sincronizar a partir de los cuales se recuerda hacerlo. */
-export const DIAS_RECORDATORIO = 3
+export const DIAS_RECORDATORIO = 1
 
 export type ResultadoSync = AccionSync | 'sin_vincular'
 

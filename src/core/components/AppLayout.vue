@@ -7,6 +7,9 @@ import { TEMA_GUARDADO } from '@/core/plugins/vuetify'
 import { useAuthStore } from '@/modules/auth/store'
 import { urlIcono } from '@/modules/parametros/icono'
 import { useEmpresaStore } from '@/modules/parametros/store'
+import { useNotificacion } from '@/core/composables/useNotificacion'
+import { googleConfigurado } from '@/modules/sync/google'
+import { useSyncStore } from '@/modules/sync/store'
 
 const route = useRoute()
 const router = useRouter()
@@ -57,6 +60,31 @@ function volver() {
   else router.replace(rutaPadre())
 }
 const esOscuro = computed(() => tema.global.current.value.dark)
+
+// Sincronizar con Drive desde cualquier pantalla, si esta base está vinculada a un archivo.
+const sync = useSyncStore()
+const { notificar } = useNotificacion()
+const verSync = computed(() => googleConfigurado && auth.puede('sync') && !!sync.estado)
+const tituloSync = computed(() => {
+  const d = sync.dias
+  const ultima = d === null ? '' : d === 0 ? ' (última: hoy)' : ` (última: hace ${d} ${d === 1 ? 'día' : 'días'})`
+  return `Sincronizar con Google Drive${ultima}`
+})
+
+async function sincronizar() {
+  try {
+    const r = await sync.sincronizar()
+    if (r === 'al_dia') notificar('Todo al día: no hay cambios para sincronizar')
+    else if (r === 'subir') notificar('Cambios subidos a Drive')
+    else if (r === 'conflicto') {
+      notificar('Hay cambios en este dispositivo y en Drive: elige cuál conservar', 'warning')
+      router.push('/sincronizacion')
+    }
+    // Si se bajaron cambios de Drive, la app se recarga sola.
+  } catch {
+    notificar(sync.error || 'No se pudo sincronizar', 'error')
+  }
+}
 
 /** Ruta del menú activa: la opción cuyo prefijo coincide con la ruta actual. */
 const rutaMenuActiva = computed(() => {
@@ -109,6 +137,11 @@ function cambiarTema() {
     </template>
     <v-app-bar-title>{{ titulo }}</v-app-bar-title>
     <template #append>
+      <v-btn v-if="verSync" icon :title="tituloSync" :loading="sync.ocupado" @click="sincronizar">
+        <v-badge :model-value="sync.debeRecordar" color="warning" dot>
+          <v-icon>mdi-cloud-sync-outline</v-icon>
+        </v-badge>
+      </v-btn>
       <v-btn
         :icon="esOscuro ? 'mdi-weather-sunny' : 'mdi-weather-night'"
         :title="esOscuro ? 'Tema claro' : 'Tema oscuro'"

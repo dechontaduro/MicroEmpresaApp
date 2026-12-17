@@ -194,7 +194,7 @@ async function descargar() {
             </div>
             <div v-if="!verSync" class="text-body-small text-medium-emphasis mt-2">Descarga una copia de vez en cuando.</div>
             <div v-else-if="sync.debeRecordar" class="text-body-small text-warning mt-2">
-              {{ sync.estado ? 'Hace varios días que no sincronizas con Drive.' : 'Sube la base a Google Drive para tener una copia segura.' }}
+              {{ sync.estado ? 'Llevas un día o más sin sincronizar con Drive.' : 'Sube la base a Google Drive para tener una copia segura.' }}
             </div>
           </v-card-text>
           <v-card-actions>

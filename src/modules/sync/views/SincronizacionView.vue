@@ -122,7 +122,7 @@ function descargarRespaldo() {
             </span>
           </div>
           <div v-if="sync.debeRecordar" class="text-body-small text-warning mt-1">
-            Llevas {{ DIAS_RECORDATORIO }} días o más sin sincronizar: si se pierde este dispositivo, se pierden los cambios.
+            Llevas {{ DIAS_RECORDATORIO === 1 ? 'un día' : `${DIAS_RECORDATORIO} días` }} o más sin sincronizar: si se pierde este dispositivo, se pierden los cambios.
           </div>
         </v-card-text>
         <v-card-actions class="px-4 pb-4 flex-wrap ga-2">
